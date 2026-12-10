@@ -23,13 +23,13 @@ export const appointmentReminderEmail = (params: {
   dietitianName: string;
   appointmentDate: string;
   slot: string;
-  sessionType: 'video_call' | 'in_person';
+  sessionType: 'video_call' | 'in_person' | 'manual';
   joinUrl?: string;
 }): { subject: string; html: string; text: string } => {
   const firstName = params.userName.trim().split(/\s+/)[0] || 'there';
   const formattedDate = formatDate(params.appointmentDate);
   const formattedTime = formatTime(params.slot);
-  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : params.sessionType === 'in_person' ? 'In-Person' : 'Walk-in';
 
   const subject = `Reminder: Your consultation is in 1 hour — ${formattedTime}`;
 

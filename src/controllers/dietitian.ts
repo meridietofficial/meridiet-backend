@@ -192,6 +192,10 @@ export const updateDietitianProfile = async (req: Request, res: Response) => {
       availability,
       appointmentFee,
       appointmentCurrency,
+      clinicAddress,
+      clinicPincode,
+      clinicLat,
+      clinicLng,
       documents,
     } = req.body as {
       fullName?: string;
@@ -211,6 +215,10 @@ export const updateDietitianProfile = async (req: Request, res: Response) => {
       availability?: Record<string, string[]>;
       appointmentFee?: number;
       appointmentCurrency?: string;
+      clinicAddress?: string | null;
+      clinicPincode?: string | null;
+      clinicLat?: number | null;
+      clinicLng?: number | null;
       documents?: {
         profilePhoto?: string;
         logoUrl?: string | null;
@@ -256,6 +264,10 @@ export const updateDietitianProfile = async (req: Request, res: Response) => {
       dietitianUpdates.appointment_fee = fee;
     }
     if (appointmentCurrency  !== undefined) dietitianUpdates.appointment_currency = appointmentCurrency;
+    if (clinicAddress !== undefined) dietitianUpdates.clinic_address = clinicAddress;
+    if (clinicPincode !== undefined) dietitianUpdates.clinic_pincode = clinicPincode;
+    if (clinicLat     !== undefined) dietitianUpdates.clinic_lat     = clinicLat;
+    if (clinicLng     !== undefined) dietitianUpdates.clinic_lng     = clinicLng;
 
     if (Object.keys(dietitianUpdates).length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

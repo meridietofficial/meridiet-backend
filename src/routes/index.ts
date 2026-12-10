@@ -21,6 +21,7 @@ import { careerRouter } from './career';
 import { invoiceRouter } from './invoice';
 import { partnershipRouter } from './partnership';
 import { sponsorCohortRouter } from './sponsorCohort';
+import { utilsRouter } from './utils';
 
 export const router = Router();
 
@@ -45,4 +46,5 @@ router.use('/career', careerRouter);
 router.use('/invoice', invoiceRouter);
 router.use('/partnership-inquiry', partnershipRouter);
 router.use('/sponsor-cohort', sponsorCohortRouter);
+router.use('/utils', utilsRouter);
 router.use('/', settingsRouter);

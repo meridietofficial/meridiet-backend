@@ -1,7 +1,7 @@
 import { BRAND } from '../../config/brand';
 import { c, emailLayout, footerText } from './layout';
 
-const COURSE_FEE = '₹24,999';
+const COURSE_FEE = '₹14,999';
 const COURSE_NAME = 'MeriDiet Professional Nutrition Course';
 
 export const courseEnquiryUserEmail = (

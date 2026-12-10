@@ -2,12 +2,14 @@ import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import { createCourseEnquiry } from '../models/CourseEnquiry';
 import { createCourseEnrollment, getCourseEnrollmentById, updateCourseEnrollmentPayment } from '../models/CourseEnrollment';
+import { getAllCourses, getCourseBySlug, getCourseById } from '../models/Course';
 import { getCourseFee } from '../models/Setting';
 import { saveOtp, getLatestOtp, markOtpVerified } from '../models/PhoneOtp';
 import { generateOtp, sendOtp, verifyOtp } from '../services/otp';
 import { sendEmail } from '../services/email';
 import { razorpay } from '../config/razorpay';
 import { courseEnquiryUserEmail, courseEnquiryAdminEmail } from '../services/emails/courseEnquiryEmail';
+import { courseEnrollmentUserEmail, courseEnrollmentAdminEmail } from '../services/emails/courseEnrollmentEmail';
 import { coursePaymentSuccessUserEmail, coursePaymentSuccessAdminEmail } from '../services/emails/coursePaymentSuccessEmail';
 import { coursePaymentFailedUserEmail } from '../services/emails/coursePaymentFailedEmail';
 import { resolveCoupon, createCouponUsage } from '../models/Coupon';
@@ -15,6 +17,29 @@ import { sendCoursePaymentWhatsApp } from '../services/whatsapp';
 import { successResponse, errorResponse } from '../utils/response';
 import { env } from '../config/env';
 import { sendCapiPurchase } from '../utils/metaCapi';
+
+// GET /api/v1/course
+export const listCourses = async (_req: Request, res: Response) => {
+  try {
+    const courses = await getAllCourses(true);
+    return successResponse(res, 200, 'Courses fetched', courses);
+  } catch (err) {
+    console.error('List courses error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// GET /api/v1/course/:slug
+export const getCourse = async (req: Request, res: Response) => {
+  try {
+    const course = await getCourseBySlug(req.params.slug);
+    if (!course || !course.is_active) return errorResponse(res, 404, 'Course not found');
+    return successResponse(res, 200, 'Course fetched', course);
+  } catch (err) {
+    console.error('Get course error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -63,14 +88,15 @@ export const sendCourseOtp = async (req: Request, res: Response) => {
 };
 
 // POST /api/v1/course/enquiry
-// Body: { name, email, phone, otp, qualification?, message? }
+// Body: { name, email, phone, otp, course_id?, qualification?, message? }
 export const submitCourseEnquiry = async (req: Request, res: Response) => {
   try {
-    const { name, email, phone, otp, qualification, message } = req.body as {
+    const { name, email, phone, otp, course_id, qualification, message } = req.body as {
       name?: string;
       email?: string;
       phone?: string;
       otp?: string;
+      course_id?: number;
       qualification?: string;
       message?: string;
     };
@@ -101,6 +127,7 @@ export const submitCourseEnquiry = async (req: Request, res: Response) => {
 
     // Save to DB
     const saved = await createCourseEnquiry({
+      course_id:     course_id ? Number(course_id) : null,
       name:          name.trim(),
       email:         email.trim().toLowerCase(),
       phone:         `+${normalized.phoneCode}${normalized.phoneNumber}`,
@@ -131,14 +158,15 @@ export const submitCourseEnquiry = async (req: Request, res: Response) => {
 };
 
 // POST /api/v1/course/enroll
-// Body: { name, email, phone, otp, payment_plan? }
+// Body: { name, email, phone, otp, course_id?, payment_plan? }
 export const submitCourseEnrollment = async (req: Request, res: Response) => {
   try {
-    const { name, email, phone, otp, payment_plan } = req.body as {
+    const { name, email, phone, otp, course_id, payment_plan } = req.body as {
       name?: string;
       email?: string;
       phone?: string;
       otp?: string;
+      course_id?: number;
       payment_plan?: string;
     };
 
@@ -169,17 +197,47 @@ export const submitCourseEnrollment = async (req: Request, res: Response) => {
 
     await markOtpVerified(normalized.phoneCode, normalized.phoneNumber);
 
-    // Read course fee from app_settings
-    const courseFee = await getCourseFee();
+    // Resolve fee: from courses table if course_id given, else fall back to app_settings
+    let resolvedCourseId: number | null = null;
+    let courseFee: number;
+    let emiEnabled = false;
+
+    if (course_id) {
+      const course = await getCourseById(Number(course_id));
+      if (course && course.is_active) {
+        resolvedCourseId = course.id;
+        courseFee        = course.fee;
+        emiEnabled       = !!course.emi_enabled;
+      } else {
+        courseFee = await getCourseFee();
+      }
+    } else {
+      courseFee = await getCourseFee();
+    }
+
+    if (payment_plan === 'emi' && !emiEnabled && resolvedCourseId) {
+      return errorResponse(res, 400, 'EMI is not available for this course');
+    }
 
     // Save to DB
     const saved = await createCourseEnrollment({
+      course_id:    resolvedCourseId,
       name:         name.trim(),
       email:        email.trim().toLowerCase(),
       phone:        `+${normalized.phoneCode}${normalized.phoneNumber}`,
       payment_plan: (payment_plan as 'full' | 'emi') ?? 'full',
+      course_fee:   courseFee,
     });
     if (!saved) return errorResponse(res, 500, 'Failed to save enrollment');
+
+    // Send enrollment confirmation emails (fire-and-forget)
+    const userMail  = courseEnrollmentUserEmail(saved.name, { email: saved.email, phone: saved.phone, enrollmentId: saved.id });
+    const adminMail = courseEnrollmentAdminEmail({ id: saved.id, name: saved.name, email: saved.email, phone: saved.phone });
+
+    Promise.all([
+      sendEmail({ to: saved.email,     subject: userMail.subject,  html: userMail.html,  text: userMail.text }),
+      sendEmail({ to: env.ADMIN_EMAIL, subject: adminMail.subject, html: adminMail.html, text: adminMail.text }),
+    ]).catch((err) => console.error('Course enrollment email error:', err));
 
     return successResponse(res, 201, 'Enrollment registered successfully', {
       id:           saved.id,
@@ -206,7 +264,15 @@ export const createCourseOrder = async (req: Request, res: Response) => {
     if (!enrollment)                          return errorResponse(res, 404, 'Enrollment not found');
     if (enrollment.payment_status === 'paid') return errorResponse(res, 409, 'Enrollment is already paid');
 
-    const courseFee = await getCourseFee();
+    // Resolve fee from linked course or app_settings fallback
+    let courseFee: number;
+    if (enrollment.course_id) {
+      const course = await getCourseById(enrollment.course_id);
+      courseFee    = course ? course.fee : await getCourseFee();
+    } else {
+      courseFee = await getCourseFee();
+    }
+
     const isEmi = enrollment.payment_plan === 'emi';
 
     // EMI: block coupon and check installment ceiling
@@ -316,7 +382,14 @@ export const verifyCoursePayment = async (req: Request, res: Response) => {
     if (!enrollment)                          return errorResponse(res, 404, 'Enrollment not found');
     if (enrollment.payment_status === 'paid') return errorResponse(res, 409, 'Payment already verified');
 
-    const courseFee = await getCourseFee();
+    let courseFee: number;
+    if (enrollment.course_id) {
+      const course = await getCourseById(enrollment.course_id);
+      courseFee    = course ? course.fee : await getCourseFee();
+    } else {
+      courseFee = await getCourseFee();
+    }
+
     const isEmi     = enrollment.payment_plan === 'emi';
     const amountPaid = isEmi ? (enrollment.amount_paid ?? EMI_FIRST_INSTALLMENT) : (enrollment.amount_paid ?? courseFee);
 
@@ -399,7 +472,7 @@ export const verifyCoursePayment = async (req: Request, res: Response) => {
 
 // POST /api/v1/course/payment/failed
 // Body: { razorpay_order_id }
-export const coursePyamentFailed = async (req: Request, res: Response) => {
+export const coursePaymentFailed = async (req: Request, res: Response) => {
   try {
     const { razorpay_order_id } = req.body as { razorpay_order_id?: string };
     if (!razorpay_order_id) return errorResponse(res, 400, 'razorpay_order_id is required');
@@ -412,7 +485,13 @@ export const coursePyamentFailed = async (req: Request, res: Response) => {
     const enrollment = await getCourseEnrollmentById(rows[0].id);
     if (!enrollment) return errorResponse(res, 404, 'Enrollment not found');
 
-    const courseFee = await getCourseFee();
+    let courseFee: number;
+    if (enrollment.course_id) {
+      const course = await getCourseById(enrollment.course_id);
+      courseFee    = course ? course.fee : await getCourseFee();
+    } else {
+      courseFee = await getCourseFee();
+    }
 
     await updateCourseEnrollmentPayment(enrollment.id, {
       payment_status:   'failed',

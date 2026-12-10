@@ -40,6 +40,10 @@ export interface Dietitian {
   trial_starts_at: Date | null;
   trial_ends_at: Date | null;
   activated_at: Date | null;
+  clinic_address: string | null;
+  clinic_pincode: string | null;
+  clinic_lat: number | null;
+  clinic_lng: number | null;
   is_online: boolean;
   sync_offline_slots: boolean;
   appointment_fee: number;
@@ -91,6 +95,10 @@ export interface UpdateDietitianData {
   registration_certificate?: string | null;
   id_proof?: string | null;
   experience_certificate?: string | null;
+  clinic_address?: string | null;
+  clinic_pincode?: string | null;
+  clinic_lat?: number | null;
+  clinic_lng?: number | null;
   appointment_fee?: number;
   appointment_currency?: string;
 }
@@ -130,6 +138,10 @@ export const formatDietitianRow = (d: DietitianWithUser) => ({
   bio: d.bio ?? null,
   state: d.state,
   city: d.city,
+  clinic_address: d.clinic_address ?? null,
+  clinic_pincode: d.clinic_pincode ?? null,
+  clinic_lat: d.clinic_lat ?? null,
+  clinic_lng: d.clinic_lng ?? null,
   registration_number: d.registration_number,
   experience: d.experience,
   specialization: parseJson<string[]>(d.specialization) ?? [],
@@ -180,6 +192,10 @@ export const formatDietitianCard = (d: DietitianWithUser, days = 14) => {
     reviews: Number(d.review_count ?? 0),
     experience: d.experience,
     location: [d.city, d.state].filter(Boolean).join(', '),
+    city: d.city,
+    state: d.state,
+    clinic_address: d.clinic_address ?? null,
+    clinic_pincode: d.clinic_pincode ?? null,
     specialization,
     languages,
     next_available: firstAvailable(availableDates),
@@ -223,6 +239,8 @@ export const formatDietitianPublic = (
     location: [d.city, d.state].filter(Boolean).join(', '),
     city: d.city,
     state: d.state,
+    clinic_address: d.clinic_address ?? null,
+    clinic_pincode: d.clinic_pincode ?? null,
     experience: d.experience,
     specialization,
     languages: parseJson<string[]>(d.languages) ?? [],
@@ -247,7 +265,9 @@ export const formatDietitianPublic = (
 
 const DIETITIAN_USER_SELECT = `
   SELECT
-    d.id, d.user_id, d.state, d.city, d.registration_number,
+    d.id, d.user_id, d.state, d.city,
+    d.clinic_address, d.clinic_pincode, d.clinic_lat, d.clinic_lng,
+    d.registration_number,
     d.experience, d.specialization, d.date_of_birth, d.gender, d.bio,
     d.languages, d.services, d.degrees, d.awards, d.availability,
     d.profile_photo, d.logo_url, d.degree_certificate, d.registration_certificate,

@@ -422,7 +422,7 @@ export interface TransactionRow {
   client_avatar: string | null;
   plan_name: string | null;
   date: string;
-  session_type: 'video_call' | 'in_person';
+  session_type: 'video_call' | 'in_person' | 'manual';
   payment_status: string;
   gross_amount: number;
   platform_commission: number;
@@ -443,7 +443,7 @@ export const getEarningsTransactions = async (
   search: string | undefined,
   page = 1,
   limit = 10,
-  sessionType?: 'video_call' | 'in_person',
+  sessionType?: 'video_call' | 'in_person' | 'manual',
 ): Promise<{ platform_commission_pct: number; summary: TransactionSummary; transactions: TransactionRow[]; total: number }> => {
   const offset  = (page - 1) * limit;
   const commPct = await fetchCommissionPct();
@@ -530,7 +530,7 @@ export const getEarningsTransactions = async (
       client_avatar:       r.client_avatar,
       plan_name:           r.plan_name,
       date:                r.appointment_date,
-      session_type:        (r.session_type === 'in_person' ? 'in_person' : 'video_call') as 'video_call' | 'in_person',
+      session_type:        (r.session_type as 'video_call' | 'in_person' | 'manual'),
       payment_status:      r.appointment_status === 'missed' ? 'missed'
                          : r.payment_status === 'unpaid'   ? 'pending'
                          : r.payment_status,

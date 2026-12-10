@@ -16,6 +16,7 @@ import {
   updateAppointmentPayment,
   isSlotTaken,
   rescheduleAppointment,
+  deleteAppointmentById,
   type MissedType,
 } from '../models/Appointment';
 import { getRescheduleHistory, createRescheduleHistory } from '../models/AppointmentRescheduleHistory';
@@ -110,7 +111,7 @@ export const adminGetPaymentHistoryList = async (req: Request, res: Response) =>
 };
 
 // GET /api/v1/admin/appointments/online
-// Online (platform) appointments only — always video_call (session_type is not a filter here).
+// Platform and admin-booked appointments (source = 'platform' | 'admin'). Includes video_call and in_person.
 // Query params: page, limit, status, payment_status, no_show, dietitian_id, date_from, date_to, search
 export const adminGetOnlineAppointments = async (req: Request, res: Response) => {
   const { page, limit, status, payment_status, dietitian_id, date_from, date_to, search, no_show } =
@@ -129,7 +130,6 @@ export const adminGetOnlineAppointments = async (req: Request, res: Response) =>
   try {
     const result = await adminListAppointments({
       source:        ['platform', 'admin'],
-      session_type:  'video_call',
       page:          page  ? Number(page)  : 1,
       limit:         limit ? Number(limit) : 20,
       status, payment_status,
@@ -161,7 +161,7 @@ export const adminGetOfflineAppointments = async (req: Request, res: Response) =
 
   const validStatuses = ['confirmed', 'completed', 'cancelled', 'missed'];
   const validPayments = ['unpaid', 'paid', 'refunded'];
-  const validSessions = ['video_call', 'in_person'];
+  const validSessions = ['video_call', 'in_person', 'manual'];
 
   if (status         && !validStatuses.includes(status))         return errorResponse(res, 400, `status must be one of: ${validStatuses.join(', ')}`);
   if (payment_status && !validPayments.includes(payment_status)) return errorResponse(res, 400, `payment_status must be one of: ${validPayments.join(', ')}`);
@@ -172,9 +172,10 @@ export const adminGetOfflineAppointments = async (req: Request, res: Response) =
   try {
     const result = await adminListAppointments({
       source:        'dietitian',
+      session_type:  'manual',
       page:          page  ? Number(page)  : 1,
       limit:         limit ? Number(limit) : 20,
-      status, payment_status, session_type,
+      status, payment_status,
       dietitian_id:  dietitian_id ? Number(dietitian_id) : undefined,
       date_from, date_to,
       search:        search?.trim() || undefined,
@@ -213,7 +214,7 @@ export const adminGetAppointments = async (req: Request, res: Response) => {
 
     const validStatuses  = ['pending', 'confirmed', 'completed', 'cancelled', 'missed'];
     const validPayments  = ['unpaid', 'paid', 'refunded'];
-    const validSessions  = ['video_call', 'in_person'];
+    const validSessions  = ['video_call', 'in_person', 'manual'];
     const validSources   = ['platform', 'dietitian', 'admin'];
     const validNoShow    = ['user', 'dietitian', 'any'];
 
@@ -481,6 +482,10 @@ export const adminMarkNoShow = async (req: Request, res: Response) => {
     const appointment = await findAppointmentById(id);
     if (!appointment) return errorResponse(res, 404, 'Appointment not found');
 
+    const financialNoShowTypes: MissedType[] = ['patient_no_show', 'dietitian_no_show', 'both_no_show'];
+    if (appointment.appointment_source === 'dietitian' && financialNoShowTypes.includes(missed_type as MissedType)) {
+      return errorResponse(res, 400, 'Financial no-show types cannot be applied to walk-in appointments — no platform payment is involved. Use technical_issue, network_issue, or other.');
+    }
     if (!['confirmed', 'missed'].includes(appointment.status)) {
       return errorResponse(res, 400, 'Only confirmed appointments can be marked as no-show');
     }
@@ -528,6 +533,10 @@ export const adminApproveNoShow = async (req: Request, res: Response) => {
     const appointment = await findAppointmentById(id);
     if (!appointment) return errorResponse(res, 404, 'Appointment not found');
 
+    const financialNoShowTypes = ['patient_no_show', 'dietitian_no_show', 'both_no_show'];
+    if (appointment.appointment_source === 'dietitian' && appointment.missed_type && financialNoShowTypes.includes(appointment.missed_type)) {
+      return errorResponse(res, 400, 'Financial no-show types cannot be processed for walk-in appointments — no platform payment exists.');
+    }
     if (appointment.status !== 'missed') {
       return errorResponse(res, 400, 'Only missed appointments can be approved here');
     }
@@ -761,7 +770,7 @@ export const adminBookAppointment = async (req: Request, res: Response) => {
       appointment_date,
       slot,
       duration:           duration ? Number(duration) : 30,
-      session_type:       session_type === 'in_person' ? 'in_person' : 'video_call',
+      session_type:       (['video_call', 'in_person', 'manual'] as const).includes(session_type as 'video_call' | 'in_person' | 'manual') ? (session_type as 'video_call' | 'in_person' | 'manual') : 'video_call',
       fee:                0,
       currency:           'INR',
       appointment_source: 'admin',
@@ -1023,6 +1032,22 @@ export const adminRescheduleAppointment = async (req: Request, res: Response) =>
     return successResponse(res, 200, 'Appointment rescheduled successfully', updated);
   } catch (err) {
     console.error('Admin reschedule appointment error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+export const adminDeleteAppointment = async (req: Request, res: Response) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (isNaN(id)) return errorResponse(res, 400, 'Invalid appointment ID');
+
+    const appointment = await findAppointmentById(id);
+    if (!appointment) return errorResponse(res, 404, 'Appointment not found');
+
+    await deleteAppointmentById(id);
+    return successResponse(res, 200, `Appointment #${id} deleted successfully`);
+  } catch (err) {
+    console.error('Admin delete appointment error:', err);
     return errorResponse(res, 500, 'Something went wrong');
   }
 };

@@ -86,7 +86,7 @@ export const sendAppointmentGstInvoiceEmail = async (appointmentId: number): Pro
   const createdAt    = new Date(appointment.created_at);
   const invNumber    = invoiceNumber(appointment.id, createdAt);
   const amountPaid   = appointment.final_amount ?? appointment.fee;
-  const sessionLabel = appointment.session_type === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = appointment.session_type === 'video_call' ? 'Video Call' : appointment.session_type === 'in_person' ? 'In-Person' : 'Walk-in';
   const serviceDesc  = `Dietitian Consultation – ${sessionLabel}`;
 
   const invoiceHtml = buildGstInvoiceHtml({

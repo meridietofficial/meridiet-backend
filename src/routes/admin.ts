@@ -4,6 +4,10 @@ import { adminLogin, refreshAdminToken, getAdminProfile, changeAdminPassword, ge
 import { listDietPlansForAdmin, getDietPlanForAdmin, editDietPlan, sendDietPlanToUser, retryDietPlanGeneration, listManualDietPlansForAdmin, getManualDietPlanForAdmin, getDietFormRequests, getPaidDietCharts, getDietChartDetails, previewDietPlan } from '../controllers/adminDietPlan';
 import { adminCreateCoupon, adminListCoupons, adminGetCoupon, adminUpdateCoupon, adminDeactivateCoupon, adminGetCouponUsages, adminGetAllCouponUsages } from '../controllers/coupon';
 import { adminListEnquiries, adminGetEnquiry, adminUpdateEnquiryStatus, adminListEnrollments, adminGetEnrollment, adminCourseStats } from '../controllers/adminCourse';
+import { adminListCourses, adminGetCourse, adminCreateCourse, adminUpdateCourse, adminDeleteCourse, adminToggleCourse } from '../controllers/adminCourses';
+import { adminListLectures, adminCreateLecture, adminUpdateLecture, adminDeleteLecture, adminToggleLecture } from '../controllers/adminCourseLectures';
+import multer from 'multer';
+const lectureUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 import {
   adminGetAppointments,
   adminGetOnlineAppointments,
@@ -20,6 +24,7 @@ import {
   adminBookAppointment,
   adminForceMarkPaid,
   adminRescheduleAppointment,
+  adminDeleteAppointment,
 } from '../controllers/adminAppointment';
 import {
   getBmiCategories, createBmiCategory, updateBmiCategory, deleteBmiCategory,
@@ -149,7 +154,8 @@ adminRouter.post('/appointments/:id/force-mark-paid',      authenticate, authori
 adminRouter.post('/appointments/:id/mark-complete',        authenticate, authorize('admin'), adminMarkComplete);
 adminRouter.post('/appointments/:id/mark-no-show',         authenticate, authorize('admin'), adminMarkNoShow);
 adminRouter.post ('/appointments/:id/approve-no-show',      authenticate, authorize('admin'), adminApproveNoShow);
-adminRouter.patch('/appointments/:id/reschedule',           authenticate, authorize('admin'), adminRescheduleAppointment);
+adminRouter.patch ('/appointments/:id/reschedule',           authenticate, authorize('admin'), adminRescheduleAppointment);
+adminRouter.delete('/appointments/:id',                      authenticate, authorize('admin'), adminDeleteAppointment);
 
 // ── Coupon management ─────────────────────────────────────────────────────────
 adminRouter.post  ('/coupons',           authenticate, authorize('admin'), adminCreateCoupon);
@@ -214,3 +220,18 @@ adminRouter.get  ('/course/enquiries/:id',            authenticate, authorize('a
 adminRouter.patch('/course/enquiries/:id/status',     authenticate, authorize('admin'), adminUpdateEnquiryStatus);
 adminRouter.get  ('/course/enrollments',              authenticate, authorize('admin'), adminListEnrollments);
 adminRouter.get  ('/course/enrollments/:id',          authenticate, authorize('admin'), adminGetEnrollment);
+
+// ── Courses CRUD ───────────────────────────────────────────────────────────────
+adminRouter.get   ('/courses',           authenticate, authorize('admin'), adminListCourses);
+adminRouter.post  ('/courses',           authenticate, authorize('admin'), adminCreateCourse);
+adminRouter.get   ('/courses/:id',       authenticate, authorize('admin'), adminGetCourse);
+adminRouter.patch ('/courses/:id',       authenticate, authorize('admin'), adminUpdateCourse);
+adminRouter.delete('/courses/:id',       authenticate, authorize('admin'), adminDeleteCourse);
+adminRouter.patch ('/courses/:id/toggle',authenticate, authorize('admin'), adminToggleCourse);
+
+// Course Lectures
+adminRouter.get   ('/courses/:courseId/lectures',            authenticate, authorize('admin'), adminListLectures);
+adminRouter.post  ('/courses/:courseId/lectures',            authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminCreateLecture);
+adminRouter.patch ('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminUpdateLecture);
+adminRouter.delete('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), adminDeleteLecture);
+adminRouter.patch ('/courses/:courseId/lectures/:id/toggle', authenticate, authorize('admin'), adminToggleLecture);

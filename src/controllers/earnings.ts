@@ -144,7 +144,7 @@ export const getEarningsTransactionsHandler = async (req: Request, res: Response
     const page   = Math.max(Number(req.query.page)  || 1, 1);
     const limit  = Math.min(Number(req.query.limit) || 10, 50);
     const sessionTypeParam = req.query.session_type as string | undefined;
-    const sessionType = sessionTypeParam === 'video_call' || sessionTypeParam === 'in_person'
+    const sessionType = (sessionTypeParam === 'video_call' || sessionTypeParam === 'in_person' || sessionTypeParam === 'manual')
       ? sessionTypeParam
       : undefined;
 

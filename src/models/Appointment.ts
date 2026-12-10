@@ -10,7 +10,7 @@ export interface Appointment {
   appointment_date: string; // YYYY-MM-DD
   slot: string;             // HH:MM
   duration: number;         // minutes
-  session_type: 'video_call' | 'in_person';
+  session_type: 'video_call' | 'in_person' | 'manual';
   fee: number;
   currency: string;
   status: 'pending' | 'confirmed' | 'cancelled' | 'completed' | 'missed';
@@ -67,7 +67,7 @@ export interface CreateAppointmentData {
   appointment_date: string;
   slot: string;
   duration?: number;
-  session_type?: 'video_call' | 'in_person';
+  session_type?: 'video_call' | 'in_person' | 'manual';
   fee: number;
   currency?: string;
   order_id?: string | null;
@@ -473,13 +473,15 @@ export const updateAppointmentOnRetry = async (
   couponId: number | null,
   discountApplied: number | null,
   finalAmount: number | null,
+  sessionType?: 'video_call' | 'in_person' | 'manual',
 ) => {
   await execute(
     `UPDATE appointments
         SET order_id = ?, coupon_id = ?, discount_applied = ?, final_amount = ?,
+            session_type = COALESCE(?, session_type),
             status = 'pending', payment_status = 'unpaid'
       WHERE id = ?`,
-    [order_id, couponId, discountApplied, finalAmount, id],
+    [order_id, couponId, discountApplied, finalAmount, sessionType ?? null, id],
   );
 };
 
@@ -616,6 +618,7 @@ export const adminGetNoShowQueue = async (
     "a.status = 'confirmed'",
     "a.payment_status = 'paid'",
     "a.is_follow_up = 0",
+    "a.appointment_source <> 'dietitian'",
     // appointment slot time has passed (give 30 min grace after scheduled time)
     "TIMESTAMP(a.appointment_date, a.slot) < DATE_SUB(NOW(), INTERVAL 30 MINUTE)",
   ];
@@ -712,7 +715,7 @@ export interface ReminderAppointment {
   phone: string | null;
   appointment_date: string;
   slot: string;
-  session_type: 'video_call' | 'in_person';
+  session_type: 'video_call' | 'in_person' | 'manual';
   dietitian_id: number;
   user_id: number | null;
   // joined from dietitians + users
@@ -867,11 +870,12 @@ export interface SessionRow {
   appointment_date: string;
   slot: string;
   duration: number;
-  session_type: 'video_call' | 'in_person';
+  session_type: 'video_call' | 'in_person' | 'manual';
   status: string;
   payment_status: string;
   appointment_source: 'platform' | 'dietitian' | 'admin';
   payment_method: string | null;
+  fee: number | null;
   notes: string | null;
   diet_plan_sent: number;
   diet_plan_file_url: string | null;
@@ -895,11 +899,16 @@ export const getDietitianSessionsList = async (
   page: number,
   limit: number,
   source?: 'platform' | 'dietitian' | 'admin',
+  excludeSource?: 'platform' | 'dietitian' | 'admin',
 ) => {
   const offset = (page - 1) * limit;
   const searchCond = search ? "AND COALESCE(u.full_name, a.name) LIKE ?" : "";
   const searchParam: unknown[] = search ? [`%${search}%`] : [];
-  const sourceCond = source ? `AND a.appointment_source = '${source}'` : "";
+  const sourceCond = source
+    ? `AND a.appointment_source = '${source}'`
+    : excludeSource
+      ? `AND a.appointment_source != '${excludeSource}'`
+      : "";
 
   const tabCond = tab === 'upcoming'  ? "AND a.status = 'confirmed'"
     : tab === 'completed' ? "AND a.status = 'completed'"
@@ -934,6 +943,7 @@ export const getDietitianSessionsList = async (
          a.payment_status,
          a.appointment_source,
          a.payment_method,
+         a.fee,
          a.notes,
          a.diet_plan_sent,
          a.diet_plan_file_url,
@@ -1533,6 +1543,8 @@ export const adminListAppointments = async (filters: AdminAppointmentFilters) =>
       diet_plan_pdf_url: string | null;
       diet_plan_sent_at: Date | null;
       reschedule_count: number;
+      missed_type: string | null;
+      missed_reason: string | null;
     }>(
       `SELECT
          a.id,
@@ -1550,6 +1562,8 @@ export const adminListAppointments = async (filters: AdminAppointmentFilters) =>
          a.created_at,
          a.user_joined_at,
          a.dietitian_joined_at,
+         a.missed_type,
+         a.missed_reason,
          a.name        AS patient_name,
          a.email       AS patient_email,
          a.phone       AS patient_phone,
@@ -1593,7 +1607,7 @@ export const adminListAppointments = async (filters: AdminAppointmentFilters) =>
       session_type: r.session_type,
       status: r.status,
       payment_status: r.payment_status,
-      appointment_source: r.appointment_source as 'platform' | 'dietitian',
+      appointment_source: r.appointment_source as 'platform' | 'dietitian' | 'admin',
       payment_method: r.payment_method ?? null,
       fee: r.fee,
       currency: r.currency,
@@ -1615,6 +1629,8 @@ export const adminListAppointments = async (filters: AdminAppointmentFilters) =>
         phone: r.dietitian_phone,
         photo: r.dietitian_photo,
       },
+      missed_type:   r.missed_type   ?? null,
+      missed_reason: r.missed_reason ?? null,
       diet_plan: r.diet_plan_id ? {
         id: r.diet_plan_id,
         status: r.diet_plan_status,
@@ -1777,7 +1793,7 @@ export const adminGetAppointmentDetail = async (id: number) => {
       user_joined_at:      r.user_joined_at ?? null,
       dietitian_joined_at: r.dietitian_joined_at ?? null,
     },
-    appointment_source: r.appointment_source as 'platform' | 'dietitian',
+    appointment_source: r.appointment_source as 'platform' | 'dietitian' | 'admin',
     payment_method: r.payment_method ?? null,
     diet_plan_sent: Boolean(r.diet_plan_sent),
     diet_plan_file_url: r.diet_plan_file_url ?? null,
@@ -2143,3 +2159,14 @@ export async function getPublicReviewsForDietitian(dietitianId: number, limit = 
     reviewer_name: r.reviewer_name,
   }));
 }
+
+export const deleteAppointmentById = async (id: number): Promise<boolean> => {
+  // Null out nullable FK references so the hard delete doesn't fail
+  await execute('UPDATE dietitian_wallet_transactions SET appointment_id = NULL WHERE appointment_id = ?', [id]);
+  await execute('UPDATE coupon_usages SET appointment_id = NULL WHERE appointment_id = ?', [id]);
+  await execute('UPDATE diet_plans SET appointment_id = NULL WHERE appointment_id = ?', [id]);
+  // reschedule_history FK has ON DELETE CASCADE — handled automatically
+  // parent_appointment_id FK has ON DELETE SET NULL — handled automatically
+  const result = await execute('DELETE FROM appointments WHERE id = ?', [id]);
+  return result.affectedRows > 0;
+};

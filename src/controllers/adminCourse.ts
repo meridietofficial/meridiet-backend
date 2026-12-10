@@ -111,7 +111,7 @@ export const adminListEnrollments = async (req: Request, res: Response) => {
       conditions.push('(name LIKE ? OR email LIKE ? OR phone LIKE ?)');
       params.push(`%${search}%`, `%${search}%`, `%${search}%`);
     }
-    if (['pending', 'paid', 'failed'].includes(payment_status)) {
+    if (['pending', 'emi_partial', 'paid', 'failed'].includes(payment_status)) {
       conditions.push('payment_status = ?');
       params.push(payment_status);
     }
@@ -162,8 +162,8 @@ export const adminCourseStats = async (_req: Request, res: Response) => {
     const [enrollStats, enquiryStats] = await Promise.all([
       query<{ payment_status: string; count: number; total_fee: number }>(
         `SELECT payment_status,
-                COUNT(*)       AS count,
-                SUM(course_fee) AS total_fee
+                COUNT(*)                                            AS count,
+                SUM(COALESCE(amount_paid, course_fee))             AS total_fee
          FROM course_enrollments
          GROUP BY payment_status`,
       ),
@@ -177,11 +177,12 @@ export const adminCourseStats = async (_req: Request, res: Response) => {
 
     return successResponse(res, 200, 'Course stats fetched', {
       enrollments: {
-        total:         (enrollMap.pending?.count ?? 0) + (enrollMap.paid?.count ?? 0) + (enrollMap.failed?.count ?? 0),
-        pending:       enrollMap.pending?.count  ?? 0,
-        paid:          enrollMap.paid?.count     ?? 0,
-        failed:        enrollMap.failed?.count   ?? 0,
-        total_revenue: enrollMap.paid?.total_fee ?? 0,
+        total:         (enrollMap.pending?.count ?? 0) + (enrollMap.paid?.count ?? 0) + (enrollMap.emi_partial?.count ?? 0) + (enrollMap.failed?.count ?? 0),
+        pending:       enrollMap.pending?.count      ?? 0,
+        paid:          enrollMap.paid?.count         ?? 0,
+        emi_partial:   enrollMap.emi_partial?.count  ?? 0,
+        failed:        enrollMap.failed?.count       ?? 0,
+        total_revenue: (enrollMap.paid?.total_fee ?? 0) + (enrollMap.emi_partial?.total_fee ?? 0),
       },
       enquiries: {
         total:     (enquiryMap.new?.count ?? 0) + (enquiryMap.contacted?.count ?? 0) + (enquiryMap.closed?.count ?? 0),

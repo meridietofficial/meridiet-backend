@@ -590,9 +590,18 @@ export interface AdminManualDietPlanListRow {
 export interface AdminManualDietPlanDetail extends DietPlan {
   dietitian: {
     id: number;
-    name: string | null;
+    full_name: string | null;
+    email: string | null;
     phone_code: string | null;
     phone_number: string | null;
+    city: string | null;
+    state: string | null;
+    logo_url: string | null;
+    degrees: Array<{ degree: string; institute: string; year: string | null }> | null;
+    specialization: string[] | null;
+    bio: string | null;
+    experience: string | null;
+    registration_number: string | null;
   } | null;
   form: {
     id: number;
@@ -621,6 +630,10 @@ export interface AdminManualDietPlanDetail extends DietPlan {
     smoke_alcohol: string | null;
     health_notes: string | null;
     plan_type: number | null;
+    email: string | null;
+    whatsapp: string | null;
+    city: string | null;
+    state: string | null;
   } | null;
 }
 
@@ -708,8 +721,13 @@ export const findManualDietPlanDetailForAdmin = async (id: number): Promise<Admi
     f_on_medication: string | null; f_medications: string | null;
     f_digestive_health: string | null; f_smoke_alcohol: string | null;
     f_health_notes: string | null; f_plan_type: number | null;
-    dt_id: number | null; dt_name: string | null;
-    dt_phone_code: string | null; dt_phone_number: string | null;
+    f_email: string | null; f_whatsapp: string | null;
+    f_city: string | null; f_state: string | null;
+    dt_id: number | null; dt_full_name: string | null;
+    dt_email: string | null; dt_phone_code: string | null; dt_phone_number: string | null;
+    dt_city: string | null; dt_state: string | null; dt_logo_url: string | null;
+    dt_degrees: string | null; dt_specialization: string | null;
+    dt_bio: string | null; dt_experience: string | null; dt_registration_number: string | null;
   }>(
     `SELECT dp.*,
        f.id              AS f_id,
@@ -738,10 +756,23 @@ export const findManualDietPlanDetailForAdmin = async (id: number): Promise<Admi
        f.smoke_alcohol        AS f_smoke_alcohol,
        f.health_notes         AS f_health_notes,
        f.plan_type            AS f_plan_type,
-       d.id              AS dt_id,
-       u.full_name       AS dt_name,
-       u.phone_code      AS dt_phone_code,
-       u.phone_number    AS dt_phone_number
+       f.email                AS f_email,
+       f.whatsapp             AS f_whatsapp,
+       f.city                 AS f_city,
+       f.state                AS f_state,
+       d.id                   AS dt_id,
+       u.full_name            AS dt_full_name,
+       u.email                AS dt_email,
+       u.phone_code           AS dt_phone_code,
+       u.phone_number         AS dt_phone_number,
+       d.city                 AS dt_city,
+       d.state                AS dt_state,
+       d.logo_url             AS dt_logo_url,
+       d.degrees              AS dt_degrees,
+       d.specialization       AS dt_specialization,
+       d.bio                  AS dt_bio,
+       d.experience           AS dt_experience,
+       d.registration_number  AS dt_registration_number
      FROM diet_plans dp
      LEFT JOIN diet_forms f  ON f.id = dp.form_id
      LEFT JOIN dietitians d  ON d.id = dp.dietitian_id
@@ -758,10 +789,19 @@ export const findManualDietPlanDetailForAdmin = async (id: number): Promise<Admi
   const plan = parse(r as unknown as DietPlan) as AdminManualDietPlanDetail;
 
   plan.dietitian = r.dt_id == null ? null : {
-    id:           r.dt_id,
-    name:         r.dt_name,
-    phone_code:   r.dt_phone_code,
-    phone_number: r.dt_phone_number,
+    id:                  r.dt_id,
+    full_name:           r.dt_full_name,
+    email:               r.dt_email,
+    phone_code:          r.dt_phone_code,
+    phone_number:        r.dt_phone_number,
+    city:                r.dt_city,
+    state:               r.dt_state,
+    logo_url:            r.dt_logo_url,
+    degrees:             parseJson<Array<{ degree: string; institute: string; year: string | null }>>(r.dt_degrees),
+    specialization:      parseJson<string[]>(r.dt_specialization),
+    bio:                 r.dt_bio,
+    experience:          r.dt_experience,
+    registration_number: r.dt_registration_number,
   };
 
   plan.form = r.f_id == null ? null : {
@@ -791,6 +831,10 @@ export const findManualDietPlanDetailForAdmin = async (id: number): Promise<Admi
     smoke_alcohol:       r.f_smoke_alcohol,
     health_notes:        r.f_health_notes,
     plan_type:           r.f_plan_type,
+    email:               r.f_email,
+    whatsapp:            r.f_whatsapp,
+    city:                r.f_city,
+    state:               r.f_state,
   };
   return plan;
 };

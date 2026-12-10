@@ -147,8 +147,8 @@ const isSlotWithinSchedule = (slot: string, ranges: string[]): boolean => {
 };
 
 // POST /api/v1/appointments/create-order
-// Body: { dietitian_id, appointment_date, slot, name, email?, phone?, notes? }
-// Platform bookings are always video_call — session_type is not accepted from the client.
+// Body: { dietitian_id, appointment_date, slot, name, email?, phone?, session_type?, notes? }
+// session_type defaults to 'video_call'; pass 'in_person' for in-clinic bookings.
 async function createAppointmentOrderImpl(
   req: Request, res: Response,
   rzpInstance: typeof razorpay,
@@ -163,6 +163,7 @@ async function createAppointmentOrderImpl(
       email,
       phone,
       duration,
+      session_type,
       notes,
       coupon_code,
     } = req.body as {
@@ -173,6 +174,7 @@ async function createAppointmentOrderImpl(
       email?: string;
       phone?: string;
       duration?: number;
+      session_type?: 'video_call' | 'in_person';
       notes?: string;
       coupon_code?: string;
     };
@@ -185,6 +187,11 @@ async function createAppointmentOrderImpl(
     // Validate slot format HH:MM
     if (!/^\d{2}:\d{2}$/.test(slot)) {
       return errorResponse(res, 400, 'slot must be in HH:MM format (e.g. "09:30")');
+    }
+
+    if (session_type && session_type !== 'video_call' && session_type !== 'in_person') {
+      return errorResponse(res, 400, 'session_type must be video_call or in_person');
+      // 'manual' is reserved for dietitian-created walk-in appointments only
     }
 
     // Validate date format and ensure it is not in the past
@@ -201,6 +208,10 @@ async function createAppointmentOrderImpl(
 
     const dietitian = await findDietitianById(dietitian_id);
     if (!dietitian) return errorResponse(res, 404, 'Dietitian not found');
+
+    if (session_type === 'in_person' && !dietitian.clinic_address) {
+      return errorResponse(res, 400, 'This dietitian does not offer in-clinic appointments');
+    }
 
     // --- Slot availability check ---
     const schedule: Record<string, string[]> | null =
@@ -270,7 +281,7 @@ async function createAppointmentOrderImpl(
         currency,
         receipt: `appt_${Date.now()}`,
       });
-      await updateAppointmentOnRetry(staleAppointment.id, freshOrder.id, couponId, discountApplied, coupon_code ? finalAmount : null);
+      await updateAppointmentOnRetry(staleAppointment.id, freshOrder.id, couponId, discountApplied, coupon_code ? finalAmount : null, session_type);
       return successResponse(res, 201, 'Order created', {
         appointment_id:   staleAppointment.id,
         order_id:         freshOrder.id,
@@ -298,7 +309,7 @@ async function createAppointmentOrderImpl(
       appointment_date,
       slot,
       duration: duration ?? 30,
-      session_type: 'video_call',
+      session_type: session_type ?? 'video_call',
       fee,
       currency,
       order_id: order.id,
@@ -712,11 +723,14 @@ export const getDietitianSessions = async (req: Request, res: Response) => {
     const source = allowedSources.includes(req.query.source as typeof allowedSources[number])
       ? req.query.source as typeof allowedSources[number]
       : undefined;
+    const excludeSource = allowedSources.includes(req.query.exclude_source as typeof allowedSources[number])
+      ? req.query.exclude_source as typeof allowedSources[number]
+      : undefined;
 
     const dietitian = await findDietitianByUserId(userId);
     if (!dietitian) return errorResponse(res, 404, 'Dietitian profile not found');
 
-    const { summary, rows, total } = await getDietitianSessionsList(dietitian.id, tab, search, page, limit, source);
+    const { summary, rows, total } = await getDietitianSessionsList(dietitian.id, tab, search, page, limit, source, excludeSource);
 
     // Group rows by date — label is computed on the frontend in local timezone
     const dateMap = new Map<string, { date: string; count: number; sessions: unknown[] }>();
@@ -740,6 +754,7 @@ export const getDietitianSessions = async (req: Request, res: Response) => {
         payment_status:        row.payment_status,
         appointment_source:    row.appointment_source,
         payment_method:        row.payment_method ?? null,
+        fee:                   row.fee ?? null,
         notes:                 row.notes,
         diet_plan_sent:        Boolean(row.diet_plan_sent),
         diet_plan_file_url:    row.diet_plan_file_url ?? null,
@@ -1670,7 +1685,7 @@ export const scheduleFollowUp = async (req: Request, res: Response) => {
       appointment_date?: string;
       slot?: string;
       duration?: number;
-      session_type?: 'video_call' | 'in_person';
+      session_type?: 'video_call' | 'in_person' | 'manual';
       follow_up_type?: string;
       notes?: string;
     };
@@ -1966,7 +1981,6 @@ export const createOfflineAppointment = async (req: Request, res: Response) => {
       appointment_date,
       slot,
       duration,
-      session_type,
       fee,
       payment_method,
       payment_collected,
@@ -1978,7 +1992,6 @@ export const createOfflineAppointment = async (req: Request, res: Response) => {
       appointment_date?: string;
       slot?: string;
       duration?: number;
-      session_type?: 'video_call' | 'in_person';
       fee?: number;
       payment_method?: 'cash' | 'upi' | 'card' | 'other';
       payment_collected?: boolean;
@@ -2022,7 +2035,7 @@ export const createOfflineAppointment = async (req: Request, res: Response) => {
       appointment_date,
       slot,
       duration:           duration ?? 30,
-      session_type:       session_type ?? 'in_person',
+      session_type:       'manual',
       fee:                fee ?? 0,
       currency:           'INR',
       appointment_source: 'dietitian',

@@ -22,7 +22,7 @@ export const appointmentConfirmationEmail = (params: {
   dietitianName: string;
   appointmentDate: string;
   slot: string;
-  sessionType: 'video_call' | 'in_person';
+  sessionType: 'video_call' | 'in_person' | 'manual';
   fee: number;
   currency: string;
   joinUrl?: string;
@@ -30,7 +30,7 @@ export const appointmentConfirmationEmail = (params: {
   const firstName = params.userName.trim().split(/\s+/)[0] || 'there';
   const formattedDate = formatDate(params.appointmentDate);
   const formattedTime = formatTime(params.slot);
-  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : params.sessionType === 'in_person' ? 'In-Person' : 'Walk-in';
 
   const subject = `Your booking with ${BRAND.name} is received!`;
 
@@ -143,13 +143,13 @@ export const appointmentConfirmedEmail = (params: {
   dietitianName: string;
   appointmentDate: string;
   slot: string;
-  sessionType: 'video_call' | 'in_person';
+  sessionType: 'video_call' | 'in_person' | 'manual';
   joinUrl?: string;
 }): { subject: string; html: string; text: string } => {
   const firstName = params.userName.trim().split(/\s+/)[0] || 'there';
   const formattedDate = formatDate(params.appointmentDate);
   const formattedTime = formatTime(params.slot);
-  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : params.sessionType === 'in_person' ? 'In-Person' : 'Walk-in';
 
   const subject = `Your appointment is confirmed — ${formattedDate}`;
 
@@ -235,13 +235,13 @@ export const followUpScheduledEmail = (params: {
   dietitianName: string;
   appointmentDate: string;
   slot: string;
-  sessionType: 'video_call' | 'in_person';
+  sessionType: 'video_call' | 'in_person' | 'manual';
   joinUrl?: string;
 }): { subject: string; html: string; text: string } => {
   const firstName = params.userName.trim().split(/\s+/)[0] || 'there';
   const formattedDate = formatDate(params.appointmentDate);
   const formattedTime = formatTime(params.slot);
-  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : params.sessionType === 'in_person' ? 'In-Person' : 'Walk-in';
 
   const subject = `Follow-up consultation scheduled — ${formattedDate}`;
 

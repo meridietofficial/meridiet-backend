@@ -502,7 +502,7 @@ export const getDashboardStats = async (req: Request, res: Response) => {
         `SELECT (
            COALESCE((SELECT SUM(COALESCE(final_amount, amount)) FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL ${curFilter}), 0) +
            COALESCE((SELECT SUM(amount) FROM dietitian_registration_payments WHERE status = 'paid' ${curFilter}), 0) +
-           COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND (payment_method = 'razorpay' OR payment_method IS NULL) ${curFilter}), 0)
+           COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${curFilter}), 0)
          ) AS total`,
         [...curP, ...curP, ...curP],
       ),
@@ -537,7 +537,7 @@ export const getDashboardStats = async (req: Request, res: Response) => {
           `SELECT (
              COALESCE((SELECT SUM(COALESCE(final_amount, amount)) FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL ${prevFilter}), 0) +
              COALESCE((SELECT SUM(amount) FROM dietitian_registration_payments WHERE status = 'paid' ${prevFilter}), 0) +
-             COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND (payment_method = 'razorpay' OR payment_method IS NULL) ${prevFilter}), 0)
+             COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${prevFilter}), 0)
            ) AS total`,
           [...prevP, ...prevP, ...prevP],
         ),
@@ -608,7 +608,7 @@ export const getDashboardRevenue = async (req: Request, res: Response) => {
           SELECT CAST(YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1) AS CHAR) AS grp_key,
                  DATE_FORMAT(MIN(CONVERT_TZ(created_at, '+00:00', '+05:30')), '%Y-%m-%d') AS week_start,
                  COALESCE(SUM(COALESCE(final_amount, fee)), 0) AS revenue
-            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
+            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
            GROUP BY YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1)
         ) combined
         GROUP BY grp_key ORDER BY grp_key ASC`;
@@ -627,7 +627,7 @@ export const getDashboardRevenue = async (req: Request, res: Response) => {
           UNION ALL
           SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m') AS grp_key,
                  COALESCE(SUM(COALESCE(final_amount, fee)), 0) AS revenue
-            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
+            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
            GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m')
         ) combined
         GROUP BY grp_key ORDER BY grp_key ASC`;
@@ -646,7 +646,7 @@ export const getDashboardRevenue = async (req: Request, res: Response) => {
           UNION ALL
           SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m-%d') AS grp_key,
                  COALESCE(SUM(COALESCE(final_amount, fee)), 0) AS revenue
-            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
+            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
            GROUP BY DATE(CONVERT_TZ(created_at, '+00:00', '+05:30'))
         ) combined
         GROUP BY grp_key ORDER BY grp_key ASC`;
@@ -660,7 +660,7 @@ export const getDashboardRevenue = async (req: Request, res: Response) => {
         `SELECT (
            COALESCE((SELECT SUM(COALESCE(final_amount, amount)) FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL ${dateFilter}), 0) +
            COALESCE((SELECT SUM(amount) FROM dietitian_registration_payments WHERE status = 'paid' ${dateFilter}), 0) +
-           COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}), 0)
+           COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}), 0)
          ) AS total`,
         [...curP, ...curP, ...curP],
       ),
@@ -669,7 +669,7 @@ export const getDashboardRevenue = async (req: Request, res: Response) => {
             `SELECT (
                COALESCE((SELECT SUM(COALESCE(final_amount, amount)) FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL AND created_at BETWEEN ? AND ?), 0) +
                COALESCE((SELECT SUM(amount) FROM dietitian_registration_payments WHERE status = 'paid' AND created_at BETWEEN ? AND ?), 0) +
-               COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND (payment_method = 'razorpay' OR payment_method IS NULL) AND created_at BETWEEN ? AND ?), 0)
+               COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) AND created_at BETWEEN ? AND ?), 0)
              ) AS total`,
             [...prevP, ...prevP, ...prevP],
           )
@@ -880,34 +880,40 @@ export const getDashboardAppointmentStats = async (req: Request, res: Response) 
     const from = req.query.from as string | undefined;
     const to   = req.query.to   as string | undefined;
 
-    const dateFilter = from && to ? 'AND a.created_at BETWEEN ? AND ?' : '';
-    const params     = from && to ? [from + ' 00:00:00', to + ' 23:59:59'] : [];
+    // Filter by appointment_date (when the appointment is scheduled), not created_at
+    const dateFilter = from && to ? 'AND a.appointment_date BETWEEN ? AND ?' : '';
+    const params     = from && to ? [from, to] : [];
 
-    const [rows] = await Promise.all([
-      query<{
-        online_count: number; online_revenue: number;
-        offline_count: number; offline_revenue: number;
-        completed_count: number; completed_revenue: number;
-      }>(
-        `SELECT
-           SUM(a.appointment_source = 'platform' AND a.payment_status = 'paid' AND (a.payment_method = 'razorpay' OR a.payment_method IS NULL))             AS online_count,
-           COALESCE(SUM(CASE WHEN a.appointment_source = 'platform' AND a.payment_status = 'paid' AND (a.payment_method = 'razorpay' OR a.payment_method IS NULL) THEN COALESCE(a.final_amount, a.fee) ELSE 0 END), 0) AS online_revenue,
-           SUM(a.appointment_source = 'dietitian')                                                                                                           AS offline_count,
-           COALESCE(SUM(CASE WHEN a.appointment_source = 'dietitian' AND a.payment_status = 'paid' THEN COALESCE(a.final_amount, a.fee) ELSE 0 END), 0)     AS offline_revenue,
-           SUM(a.status = 'completed')                                                                                                                        AS completed_count,
-           COALESCE(SUM(CASE WHEN a.status = 'completed' AND a.payment_status = 'paid' THEN COALESCE(a.final_amount, a.fee) ELSE 0 END), 0)                 AS completed_revenue
-         FROM appointments a
-         WHERE 1=1 ${dateFilter}`,
-        params,
-      ),
-    ]);
+    const rows = await query<{
+      online_count:    number; online_revenue:    number;
+      offline_count:   number; offline_revenue:   number;
+      admin_count:     number; admin_revenue:     number;
+      completed_count: number; completed_revenue: number;
+    }>(
+      `SELECT
+         COALESCE(SUM(a.appointment_source = 'platform' AND a.payment_status = 'paid' AND (a.payment_method = 'razorpay' OR a.payment_method IS NULL)), 0)            AS online_count,
+         COALESCE(SUM(CASE WHEN a.appointment_source = 'platform' AND a.payment_status = 'paid' AND (a.payment_method = 'razorpay' OR a.payment_method IS NULL) THEN COALESCE(a.final_amount, a.fee) ELSE 0 END), 0) AS online_revenue,
+         COALESCE(SUM(a.appointment_source = 'dietitian'), 0)                                                                                                          AS offline_count,
+         COALESCE(SUM(CASE WHEN a.appointment_source = 'dietitian' AND a.payment_status = 'paid' THEN COALESCE(a.final_amount, a.fee) ELSE 0 END), 0)                 AS offline_revenue,
+         COALESCE(SUM(a.appointment_source = 'admin'), 0)                                                                                                              AS admin_count,
+         COALESCE(SUM(CASE WHEN a.appointment_source = 'admin' AND a.payment_status = 'paid' THEN COALESCE(a.final_amount, a.fee) ELSE 0 END), 0)                     AS admin_revenue,
+         COALESCE(SUM(a.status = 'completed'), 0)                                                                                                                      AS completed_count,
+         COALESCE(SUM(CASE WHEN a.status = 'completed' AND a.payment_status = 'paid' THEN COALESCE(a.final_amount, a.fee) ELSE 0 END), 0)                             AS completed_revenue
+       FROM appointments a
+       WHERE 1=1 ${dateFilter}`,
+      params,
+    );
 
     const r = rows[0];
+    const onlineCount   = Number(r?.online_count   ?? 0);
+    const offlineCount  = Number(r?.offline_count  ?? 0);
+    const adminCount    = Number(r?.admin_count    ?? 0);
     return successResponse(res, 200, 'Appointment stats fetched successfully', {
-      online:    { count: Number(r?.online_count     ?? 0), revenue: Number(r?.online_revenue     ?? 0) },
-      offline:   { count: Number(r?.offline_count    ?? 0), revenue: Number(r?.offline_revenue    ?? 0) },
-      completed: { count: Number(r?.completed_count  ?? 0), revenue: Number(r?.completed_revenue  ?? 0) },
-      total:     Number(r?.online_count ?? 0) + Number(r?.offline_count ?? 0) + Number(r?.completed_count ?? 0),
+      online:    { count: onlineCount,  revenue: Number(r?.online_revenue   ?? 0) },
+      offline:   { count: offlineCount, revenue: Number(r?.offline_revenue  ?? 0) },
+      admin:     { count: adminCount,   revenue: Number(r?.admin_revenue    ?? 0) },
+      completed: { count: Number(r?.completed_count ?? 0), revenue: Number(r?.completed_revenue ?? 0) },
+      total:     onlineCount + offlineCount + adminCount,
     });
   } catch (err) {
     console.error('Dashboard appointment stats error:', err);
@@ -926,8 +932,6 @@ export const getDashboardRecentAppointments = async (req: Request, res: Response
 
     const conditions: string[] = [
       "a.payment_status = 'paid'",
-      "a.appointment_source = 'platform'",
-      "(a.payment_method = 'razorpay' OR a.payment_method IS NULL)",
     ];
     const params: unknown[] = [];
 
@@ -945,6 +949,8 @@ export const getDashboardRecentAppointments = async (req: Request, res: Response
       amount: number;
       currency: string;
       status: string;
+      session_type: string;
+      appointment_source: string;
       created_at: string;
     }>(
       `SELECT a.id,
@@ -957,6 +963,8 @@ export const getDashboardRecentAppointments = async (req: Request, res: Response
               COALESCE(a.final_amount, a.fee) AS amount,
               a.currency,
               a.status,
+              a.session_type,
+              a.appointment_source,
               DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
        FROM appointments a
        LEFT JOIN users u      ON u.id = a.user_id AND u.is_delete = 0

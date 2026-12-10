@@ -98,11 +98,11 @@ export const previewSampleGstInvoice = (req: Request, res: Response) => {
   res.send(html);
 };
 
-// GET /api/v1/invoice/appointment/sample/preview?type=video_call|in_person
+// GET /api/v1/invoice/appointment/sample/preview?type=video_call|in_person|manual
 // Renders a dummy appointment invoice (no auth, no DB)
 export const previewSampleAppointmentInvoice = (req: Request, res: Response) => {
   const typeParam = (req.query.type as string | undefined) ?? 'video_call';
-  const sessionLabel = typeParam === 'in_person' ? 'In-Person' : 'Video Call';
+  const sessionLabel = typeParam === 'in_person' ? 'In-Person' : typeParam === 'manual' ? 'Walk-in' : 'Video Call';
   const now = new Date();
   const html = buildGstInvoiceHtml({
     invoiceNumber:      'MDT/APT/2026-27/00001',

@@ -26,7 +26,7 @@ export const appointmentRescheduledUserEmail = (params: {
   previousSlot: string;
   newDate: string;
   newSlot: string;
-  sessionType: 'video_call' | 'in_person';
+  sessionType: 'video_call' | 'in_person' | 'manual';
   reason?: string | null;
   joinUrl?: string;
 }): { subject: string; html: string; text: string } => {
@@ -35,7 +35,7 @@ export const appointmentRescheduledUserEmail = (params: {
   const oldTime = formatTime(params.previousSlot);
   const newDate = formatDate(params.newDate);
   const newTime = formatTime(params.newSlot);
-  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : params.sessionType === 'in_person' ? 'In-Person' : 'Walk-in';
 
   const subject = `Your appointment has been rescheduled — ${newDate}`;
 
@@ -152,14 +152,14 @@ export const appointmentRescheduledDietitianEmail = (params: {
   previousSlot: string;
   newDate: string;
   newSlot: string;
-  sessionType: 'video_call' | 'in_person';
+  sessionType: 'video_call' | 'in_person' | 'manual';
 }): { subject: string; html: string; text: string } => {
   const firstName = params.dietitianName.trim().split(/\s+/)[0] || 'there';
   const oldDate = formatDate(params.previousDate);
   const oldTime = formatTime(params.previousSlot);
   const newDate = formatDate(params.newDate);
   const newTime = formatTime(params.newSlot);
-  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : params.sessionType === 'in_person' ? 'In-Person' : 'Walk-in';
 
   const subject = `Appointment rescheduled — ${params.patientName} on ${newDate}`;
 

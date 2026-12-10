@@ -22,13 +22,13 @@ export const appointmentNewBookingEmail = (params: {
   patientName: string;
   appointmentDate: string;
   slot: string;
-  sessionType: 'video_call' | 'in_person';
+  sessionType: 'video_call' | 'in_person' | 'manual';
   notes?: string | null;
 }): { subject: string; html: string; text: string } => {
   const firstName = params.dietitianName.trim().split(/\s+/)[0] || 'there';
   const formattedDate = formatDate(params.appointmentDate);
   const formattedTime = formatTime(params.slot);
-  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : 'In-Person';
+  const sessionLabel = params.sessionType === 'video_call' ? 'Video Call' : params.sessionType === 'in_person' ? 'In-Person' : 'Walk-in';
 
   const subject = `New appointment booked — ${params.patientName} on ${formattedDate}`;
 

@@ -2,6 +2,7 @@ import { query, execute } from '../config/database';
 
 export interface CourseEnrollment {
   id: number;
+  course_id: number | null;
   name: string;
   email: string;
   phone: string;
@@ -24,17 +25,19 @@ export interface CourseEnrollment {
 }
 
 export interface CreateCourseEnrollmentData {
+  course_id?: number | null;
   name: string;
   email: string;
   phone: string;
   payment_plan?: 'full' | 'emi';
+  course_fee?: number;
 }
 
 export const createCourseEnrollment = async (data: CreateCourseEnrollmentData): Promise<CourseEnrollment | null> => {
   const result = await execute(
-    `INSERT INTO course_enrollments (name, email, phone, payment_plan)
-     VALUES (?, ?, ?, ?)`,
-    [data.name, data.email, data.phone, data.payment_plan ?? 'full'],
+    `INSERT INTO course_enrollments (course_id, name, email, phone, payment_plan, course_fee)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [data.course_id ?? null, data.name, data.email, data.phone, data.payment_plan ?? 'full', data.course_fee ?? null],
   );
   const rows = await query<CourseEnrollment>('SELECT * FROM course_enrollments WHERE id = ? LIMIT 1', [result.insertId]);
   return rows[0] ?? null;
