@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate, authorize } from '../middlewares/authenticate';
-import { adminLogin, refreshAdminToken, getAdminProfile, changeAdminPassword, getDietitianList, getDietitianRequests, getDietitianDetails, toggleBlockDietitian, deleteDietitian, verifyDietitianHandler, getUserList, getUserDetails, toggleBlockUser, deleteUser, getDashboardStats, getDashboardRevenue, getDashboardUserGrowth, getDashboardConsultations, getDashboardAppointmentStats, getDashboardRecentAppointments, getDashboardRecentRegistrations, getSystemOverview, adminRegisterDietitian, getDashboardExport } from '../controllers/admin';
+import { adminLogin, refreshAdminToken, getAdminProfile, changeAdminPassword, getDietitianList, getDietitianRequests, getDietitianDetails, toggleBlockDietitian, deleteDietitian, verifyDietitianHandler, getUserList, getUserDetails, toggleBlockUser, deleteUser, getDashboardStats, getDashboardRevenue, getDashboardUserGrowth, getDashboardConsultations, getDashboardAppointmentStats, getDashboardRecentAppointments, getDashboardRecentRegistrations, getDashboardRecentGymRegistrations, getSystemOverview, adminRegisterDietitian, getDashboardExport } from '../controllers/admin';
 import { listDietPlansForAdmin, getDietPlanForAdmin, editDietPlan, sendDietPlanToUser, retryDietPlanGeneration, listManualDietPlansForAdmin, getManualDietPlanForAdmin, getDietFormRequests, getPaidDietCharts, getDietChartDetails, previewDietPlan } from '../controllers/adminDietPlan';
 import { adminCreateCoupon, adminListCoupons, adminGetCoupon, adminUpdateCoupon, adminDeactivateCoupon, adminGetCouponUsages, adminGetAllCouponUsages } from '../controllers/coupon';
 import { adminListEnquiries, adminGetEnquiry, adminUpdateEnquiryStatus, adminListEnrollments, adminGetEnrollment, adminCourseStats } from '../controllers/adminCourse';
@@ -40,11 +40,19 @@ import { listFoodAllergies, createFoodAllergy, updateFoodAllergy, deleteFoodAlle
 import { listMedicalConditions, createMedicalCondition, updateMedicalCondition, deleteMedicalCondition } from '../controllers/medicalConditions';
 import { listMedicines, createMedicine, updateMedicine, deleteMedicine } from '../controllers/medicines';
 import { getBroadcastRecipients, sendBroadcastEmail, getBroadcastHistory, getBroadcastDetail } from '../controllers/adminBroadcast';
-import { getAdminEarnings, adminCreditPlanCreditsHandler, adminCreditEarningsHandler } from '../controllers/adminEarnings';
+import { getAdminEarnings, adminCreditPlanCreditsHandler, adminCreditEarningsHandler, adminMarkRegistrationPaid, adminMarkGymOwnerRegistrationPaid } from '../controllers/adminEarnings';
 import {
   adminListJobs, adminCreateJob, adminGetJob, adminUpdateJob, adminDeleteJob, adminToggleJob,
   adminListApplications, adminGetApplication, adminUpdateApplicationStatus,
 } from '../controllers/career';
+import {
+  adminListGymOwners,
+  adminGetGymOwner,
+  adminVerifyGymOwner,
+  adminRechargeGymOwner,
+  adminToggleGymOwnerActive,
+  adminDeleteGymOwner,
+} from '../controllers/adminGymOwner';
 
 export const adminRouter = Router();
 
@@ -81,6 +89,8 @@ adminRouter.delete('/delete-user', authenticate, authorize('admin'), deleteUser)
 
 // Earnings
 adminRouter.get('/earnings', authenticate, authorize('admin'), getAdminEarnings);
+adminRouter.post('/earnings/registrations/:id/mark-paid',           authenticate, authorize('admin'), adminMarkRegistrationPaid);
+adminRouter.post('/earnings/gym-owner-registrations/:id/mark-paid', authenticate, authorize('admin'), adminMarkGymOwnerRegistrationPaid);
 
 // Plan credits — credit a dietitian's plan wallet
 adminRouter.post('/dietitians/:id/plan-credits', authenticate, authorize('admin'), adminCreditPlanCreditsHandler);
@@ -95,7 +105,8 @@ adminRouter.get('/dashboard-user-growth',            authenticate, authorize('ad
 adminRouter.get('/dashboard-consultations',          authenticate, authorize('admin'), getDashboardConsultations);
 adminRouter.get('/dashboard-appointment-stats',      authenticate, authorize('admin'), getDashboardAppointmentStats);
 adminRouter.get('/dashboard-recent-appointments',    authenticate, authorize('admin'), getDashboardRecentAppointments);
-adminRouter.get('/dashboard-recent-registrations',   authenticate, authorize('admin'), getDashboardRecentRegistrations);
+adminRouter.get('/dashboard-recent-registrations',       authenticate, authorize('admin'), getDashboardRecentRegistrations);
+adminRouter.get('/dashboard-recent-gym-registrations',   authenticate, authorize('admin'), getDashboardRecentGymRegistrations);
 adminRouter.get('/dashboard-export',                 authenticate, authorize('admin'), getDashboardExport);
 adminRouter.get('/system-overview',                  authenticate, authorize('admin'), getSystemOverview);
 
@@ -235,3 +246,11 @@ adminRouter.post  ('/courses/:courseId/lectures',            authenticate, autho
 adminRouter.patch ('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminUpdateLecture);
 adminRouter.delete('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), adminDeleteLecture);
 adminRouter.patch ('/courses/:courseId/lectures/:id/toggle', authenticate, authorize('admin'), adminToggleLecture);
+
+// ── Gym Owner management ──────────────────────────────────────────────────────
+adminRouter.get   ('/gym-owners',                      authenticate, authorize('admin'), adminListGymOwners);
+adminRouter.get   ('/gym-owners/:id',                  authenticate, authorize('admin'), adminGetGymOwner);
+adminRouter.post  ('/gym-owners/:id/verify',           authenticate, authorize('admin'), adminVerifyGymOwner);
+adminRouter.post  ('/gym-owners/:id/recharge',         authenticate, authorize('admin'), adminRechargeGymOwner);
+adminRouter.patch ('/gym-owners/:id/toggle-active',    authenticate, authorize('admin'), adminToggleGymOwnerActive);
+adminRouter.delete('/gym-owners/:id',                  authenticate, authorize('admin'), adminDeleteGymOwner);

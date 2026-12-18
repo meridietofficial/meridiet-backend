@@ -1,4 +1,4 @@
-import { query } from '../config/database';
+import { query, execute } from '../config/database';
 
 export interface DietitianWalletRecharge {
   id: number;
@@ -37,13 +37,14 @@ export const markRechargePaid = async (
   orderId: string,
   paymentId: string,
   signature: string,
-): Promise<void> => {
-  await query(
+): Promise<boolean> => {
+  const result = await execute(
     `UPDATE dietitian_wallet_recharges
      SET status = 'paid', payment_id = ?, signature = ?
-     WHERE order_id = ?`,
+     WHERE order_id = ? AND status = 'pending'`,
     [paymentId, signature, orderId],
   );
+  return result.affectedRows > 0;
 };
 
 export const markRechargeFailed = async (orderId: string): Promise<void> => {

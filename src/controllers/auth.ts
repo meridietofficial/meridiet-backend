@@ -3,11 +3,12 @@ import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { createUser, findUserByEmail, findUserByPhone, findUserByPhoneNumber, checkPassword, findUserByGoogleId, findDeletedUserByGoogleId, restoreDeletedUser, linkGoogleId, createGoogleUser, setPasswordResetToken, findUserByResetTokenHash, resetUserPassword } from '../models/User';
 import { findDietitianByUserId, findDietitianById, formatDietitianRow } from '../models/Dietitian';
+import { createGymOwner, findGymOwnerByUserId, findGymOwnerById } from '../models/GymOwner';
 import { env } from '../config/env';
 import { BRAND } from '../config/brand';
 import { successResponse, errorResponse } from '../utils/response';
 import { generateOtp, sendOtp, verifyOtp, resendOtp } from '../services/otp';
-import { saveOtp, getLatestOtp, markOtpVerified } from '../models/PhoneOtp';
+import { saveOtp, getLatestOtp, getRecentOtp, markOtpVerified } from '../models/PhoneOtp';
 import { sendEmail } from '../services/email';
 import { passwordResetEmail } from '../services/emails/passwordReset';
 import { userWelcomeEmail } from '../services/emails/userWelcome';
@@ -27,10 +28,11 @@ const generateToken = (userId: number, email: string | null, role: string, token
 };
 
 // POST /api/v1/auth/register
-// Body: { full_name, password, email?, phone_code?, phone_number?, role? }
+// Body: { full_name, password, email?, phone_code?, phone_number?, role?, gym_name? }
+// gym_name is required when role = 'gym_owner'
 export const register = async (req: Request, res: Response) => {
   try {
-    const { full_name, email, password, phone_code, phone_number, role } = req.body;
+    const { full_name, email, password, phone_code, phone_number, role, gym_name } = req.body;
 
     if (!full_name || !password) {
       return errorResponse(res, 400, 'full_name and password are required');
@@ -38,6 +40,16 @@ export const register = async (req: Request, res: Response) => {
 
     if (!email && (!phone_code || !phone_number)) {
       return errorResponse(res, 400, 'Provide either email or phone_code + phone_number');
+    }
+
+    // Public register endpoint allows user, dietitian, gym_owner — never admin.
+    const safeRole: 'user' | 'dietitian' | 'gym_owner' =
+      role === 'dietitian' ? 'dietitian' :
+      role === 'gym_owner' ? 'gym_owner' :
+      'user';
+
+    if (safeRole === 'gym_owner' && !gym_name) {
+      return errorResponse(res, 400, 'gym_name is required for gym owner registration');
     }
 
     if (email) {
@@ -50,10 +62,13 @@ export const register = async (req: Request, res: Response) => {
       if (existing) return errorResponse(res, 409, 'Phone number is already registered');
     }
 
-    // Public register endpoint always creates a regular user — never admin.
-    const safeRole = role === 'dietitian' ? 'dietitian' : 'user';
     const user = await createUser({ full_name, email, password, phone_code, phone_number, role: safeRole });
     if (!user) return errorResponse(res, 500, 'Failed to create user');
+
+    // Auto-create the gym_owners profile row on registration
+    if (safeRole === 'gym_owner') {
+      await createGymOwner({ user_id: user.id, gym_name: String(gym_name).trim() });
+    }
 
     const token = generateToken(user.id, user.email, user.role, user.token_version);
 
@@ -95,8 +110,8 @@ export const login = async (req: Request, res: Response) => {
     if (!role) {
       return errorResponse(res, 400, 'role is required');
     }
-    if (!['user', 'admin', 'dietitian'].includes(role)) {
-      return errorResponse(res, 400, 'role must be user, admin or dietitian');
+    if (!['user', 'admin', 'dietitian', 'gym_owner'].includes(role)) {
+      return errorResponse(res, 400, 'role must be user, admin, dietitian or gym_owner');
     }
 
     // If email_phone contains @ it's an email, otherwise it's a phone number
@@ -124,6 +139,28 @@ export const login = async (req: Request, res: Response) => {
       dietitianId = dietitian.id;
     }
 
+    let gymOwnerProfile = null;
+    if (role === 'gym_owner') {
+      const gymOwner = await findGymOwnerByUserId(user.id);
+      if (!gymOwner) return errorResponse(res, 404, 'Gym owner profile not found');
+
+      const full = await findGymOwnerById(gymOwner.id);
+      if (full) {
+        gymOwnerProfile = {
+          id:                    full.id,
+          gym_name:              full.gym_name,
+          city:                  full.city,
+          state:                 full.state,
+          address:               full.address,
+          pincode:               full.pincode,
+          is_verified:           full.is_verified,
+          subscription_status:   full.subscription_status,
+          subscription_ends_at:  full.subscription_ends_at,
+          plan_credits:          Number(full.plan_credits),
+        };
+      }
+    }
+
     const isValid = await checkPassword(password, user.password);
     if (!isValid) return errorResponse(res, 401, 'Invalid credentials');
 
@@ -149,6 +186,7 @@ export const login = async (req: Request, res: Response) => {
         wallet_balance: user.wallet_balance,
       },
       dietitian,
+      gym_owner: gymOwnerProfile,
     });
   } catch (err) {
     console.error('Login error:', err);
@@ -175,8 +213,8 @@ export const googleLogin = async (req: Request, res: Response) => {
     if (!email) return errorResponse(res, 400, 'email is required');
     if (!full_name) return errorResponse(res, 400, 'full_name is required');
     if (!user_type) return errorResponse(res, 400, 'user_type is required');
-    if (!['user', 'dietitian'].includes(user_type)) {
-      return errorResponse(res, 400, 'user_type must be user or dietitian');
+    if (!['user', 'dietitian', 'gym_owner'].includes(user_type)) {
+      return errorResponse(res, 400, 'user_type must be user, dietitian or gym_owner');
     }
 
     let user = null;
@@ -207,8 +245,12 @@ export const googleLogin = async (req: Request, res: Response) => {
           email,
           full_name,
           avatar_url: avatar_url ?? null,
-          role: user_type as 'user' | 'dietitian',
+          role: user_type as 'user' | 'dietitian' | 'gym_owner',
         });
+        // Auto-create gym_owners profile row for Google-registered gym owners
+        if (user && user_type === 'gym_owner') {
+          await createGymOwner({ user_id: user.id, gym_name: `${full_name}'s Gym` });
+        }
         action = 'registered';
       }
     }
@@ -246,11 +288,11 @@ export const googleLogin = async (req: Request, res: Response) => {
 };
 
 // POST /api/v1/auth/send-otp
-// Body: { phone_code, phone_number }
+// Body: { phone_code, phone_number, email? }
 // Sends an OTP via MSG91 to verify a mobile number before/at signup.
 export const sendPhoneOtp = async (req: Request, res: Response) => {
   try {
-    const { phone_code, phone_number } = req.body;
+    const { phone_code, phone_number, email } = req.body;
 
     if (!phone_code || !phone_number) {
       return errorResponse(res, 400, 'phone_code and phone_number are required');
@@ -259,6 +301,16 @@ export const sendPhoneOtp = async (req: Request, res: Response) => {
     // Don't send an OTP to a number that's already registered.
     const existing = await findUserByPhone(phone_code, phone_number);
     if (existing) return errorResponse(res, 409, 'Phone number is already registered');
+
+    // If caller also passes email, check it now so the error shows before OTP is sent.
+    if (email) {
+      const emailExists = await findUserByEmail(email);
+      if (emailExists) return errorResponse(res, 409, 'Email is already registered');
+    }
+
+    // Cooldown: if an OTP was already sent in the last 60 seconds, don't send another one
+    const recent = await getRecentOtp(phone_code, phone_number);
+    if (recent) return successResponse(res, 200, 'OTP already sent. Please check your messages.');
 
     const otp = generateOtp();
     await saveOtp(phone_code, phone_number, otp);

@@ -40,3 +40,10 @@ export const getDietitianRegistrationFee = async (): Promise<number> => {
   if (raw == null) throw new Error('dietitian_registration_fee is not configured in app_settings');
   return Number(raw);
 };
+
+// Gym owner annual registration fee (seeded as 999 in migration 129)
+export const getGymOwnerRegistrationFee = async (): Promise<number> => {
+  const raw = await getSetting('gym_owner_registration_fee');
+  if (raw == null) throw new Error('gym_owner_registration_fee is not configured in app_settings');
+  return Number(raw);
+};

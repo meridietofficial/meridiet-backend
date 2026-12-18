@@ -1835,6 +1835,7 @@ export const generateAndDeliverDietPlan = async (
   dietitianId?: number | null,
   appointmentId?: number | null,
   existingPlanId?: number | null,
+  skipDelivery?: boolean,
 ): Promise<void> => {
   const [form, config] = await Promise.all([
     findDietFormById(formId),
@@ -2016,8 +2017,8 @@ export const generateAndDeliverDietPlan = async (
   }
 
   // ── Step 3: Auto-deliver to user ─────────────────────────────────────────────
-  // Skip for dietitian plans — dietitian reviews and sends separately via /send.
-  if (!dietitianId) {
+  // Skip for dietitian plans or gym-owner plans (skipDelivery=true).
+  if (!dietitianId && !skipDelivery) {
     try {
       const { sentEmail, sentWhatsApp } = await deliverDietPlanToUser(plan.id);
       if (sentEmail || sentWhatsApp) {

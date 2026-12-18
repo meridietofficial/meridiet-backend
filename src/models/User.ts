@@ -9,7 +9,7 @@ export interface User {
   password: string;
   phone_code: string | null;
   phone_number: string | null;
-  role: 'user' | 'admin' | 'dietitian';
+  role: 'user' | 'admin' | 'dietitian' | 'gym_owner';
   is_active: boolean;
   is_delete: boolean;
   avatar_url: string | null;
@@ -28,7 +28,7 @@ export interface CreateUserData {
   password: string;
   phone_code?: string | null;
   phone_number?: string | null;
-  role?: 'user' | 'admin' | 'dietitian';
+  role?: 'user' | 'admin' | 'dietitian' | 'gym_owner';
 }
 
 export interface UpdateUserData {
@@ -202,7 +202,7 @@ export const createGoogleUser = async (data: {
   email: string;
   full_name: string;
   avatar_url?: string | null;
-  role: 'user' | 'dietitian';
+  role: 'user' | 'dietitian' | 'gym_owner';
 }) => {
   const placeholder = await bcrypt.hash(data.google_id + Date.now(), 12);
   const result = await execute(

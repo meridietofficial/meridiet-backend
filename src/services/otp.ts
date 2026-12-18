@@ -29,6 +29,7 @@ export const sendOtp = async (phoneCode: string, phoneNumber: string, otp: strin
   });
 
   const body = (await res.json()) as { type: string; message?: string };
+  console.log('[MSG91 Flow]', { mobile, status: body.type, message: body.message });
   return {
     ok: body.type === 'success',
     message: body.message ?? '',

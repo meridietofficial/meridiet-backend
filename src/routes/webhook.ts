@@ -7,13 +7,21 @@ import type { WithdrawalStatus } from '../models/DietitianWithdrawal';
 import { findByOrderId, markRegistrationPaid } from '../models/DietitianRegistrationPayment';
 import { activateDietitianSubscription, findDietitianById } from '../models/Dietitian';
 import { sendCapiPurchase } from '../utils/metaCapi';
-import { creditRegistrationBonus } from '../models/DietitianWallet';
+import { creditRegistrationBonus, creditDietitianWalletRecharge } from '../models/DietitianWallet';
+import { findRechargeByOrderId, markRechargePaid } from '../models/DietitianWalletRecharge';
+import { findGymOwnerRegistrationPaymentByOrderId, markGymOwnerRegistrationPaid } from '../models/GymOwnerRegistrationPayment';
+import { activateGymOwnerSubscription, renewGymOwnerSubscription, creditGymOwnerPlanCredits } from '../models/GymOwner';
+import { findCreditsPurchaseByOrderId, markCreditsPurchasePaid } from '../models/GymOwnerCreditsPurchase';
+import { getCourseEnrollmentById, markCourseEnrollmentPaid } from '../models/CourseEnrollment';
 import { findAppointmentByOrderId, updateAppointmentPayment } from '../models/Appointment';
 import { findPaymentByOrderId, markPaymentPaid } from '../models/Payment';
 import { findDietFormById } from '../models/DietForm';
 import { createCouponUsage } from '../models/Coupon';
 import { getOrCreateRazorpayInvoice } from '../services/razorpayInvoice';
 import { generateAndDeliverDietPlan } from '../services/dietPlanDelivery';
+import { coursePaymentSuccessUserEmail, coursePaymentSuccessAdminEmail } from '../services/emails/coursePaymentSuccessEmail';
+import { sendCoursePaymentWhatsApp } from '../services/whatsapp';
+import { query } from '../config/database';
 import { sendEmail } from '../services/email';
 import { appointmentConfirmationEmail } from '../services/emails/appointmentConfirmation';
 import { appointmentNewBookingEmail } from '../services/emails/appointmentNewBooking';
@@ -253,6 +261,136 @@ webhookRouter.post('/razorpay', async (req: Request, res: Response) => {
       }
 
       console.log(`Razorpay webhook: payment.captured → diet plan order ${orderId} (form ${dietPayment.diet_form_id}) marked paid`);
+      return res.json({ status: 'ok' });
+    }
+
+    // ── Dietitian wallet recharge ─────────────────────────────────────────────
+    const recharge = await findRechargeByOrderId(orderId);
+    if (recharge) {
+      if (recharge.status === 'paid') {
+        console.log(`Razorpay webhook: dietitian recharge order ${orderId} already paid — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      const updated = await markRechargePaid(orderId, paymentId, '');
+      if (!updated) {
+        console.log(`Razorpay webhook: dietitian recharge order ${orderId} lost concurrent update — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      const result = await creditDietitianWalletRecharge(recharge.dietitian_id, recharge.amount, recharge.id);
+      if (!result.credited) {
+        console.log(`Razorpay webhook: dietitian recharge ${recharge.id} wallet already credited — skipping`);
+      }
+      console.log(`Razorpay webhook: payment.captured → dietitian recharge ${recharge.id} credited ₹${recharge.amount}`);
+      return res.json({ status: 'ok' });
+    }
+
+    // ── Gym owner registration fee ────────────────────────────────────────────
+    const gymReg = await findGymOwnerRegistrationPaymentByOrderId(orderId);
+    if (gymReg) {
+      if (gymReg.status === 'paid') {
+        console.log(`Razorpay webhook: gym owner reg order ${orderId} already paid — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      const { success, gym_owner_id } = await markGymOwnerRegistrationPaid(orderId, paymentId, '');
+      if (!success || !gym_owner_id) {
+        console.log(`Razorpay webhook: gym owner reg order ${orderId} lost concurrent update — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      // Activate or renew subscription
+      if (gymReg.status === 'pending') {
+        await activateGymOwnerSubscription(gym_owner_id).catch((e) => console.error('[webhook] gym owner activate error:', e));
+      } else {
+        await renewGymOwnerSubscription(gym_owner_id).catch((e) => console.error('[webhook] gym owner renew error:', e));
+      }
+      void sendCapiPurchase({
+        eventId:    orderId,
+        value:      gymReg.amount,
+        currency:   'INR',
+        funnelType: 'gym_owner_onboarding',
+        email:      gymReg.email ?? null,
+        phone:      null,
+      }).catch((err) => console.error('[CAPI] webhook gym_owner_onboarding purchase failed:', err));
+      console.log(`Razorpay webhook: payment.captured → gym owner reg ${gym_owner_id} activated`);
+      return res.json({ status: 'ok' });
+    }
+
+    // ── Gym owner credits recharge ────────────────────────────────────────────
+    const creditsPurchase = await findCreditsPurchaseByOrderId(orderId);
+    if (creditsPurchase) {
+      if (creditsPurchase.status === 'paid') {
+        console.log(`Razorpay webhook: gym owner credits order ${orderId} already paid — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      const updated = await markCreditsPurchasePaid(orderId, paymentId, '');
+      if (!updated) {
+        console.log(`Razorpay webhook: gym owner credits order ${orderId} lost concurrent update — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      const result = await creditGymOwnerPlanCredits(
+        creditsPurchase.gym_owner_id,
+        creditsPurchase.credits_added,
+        'recharge',
+        `Recharge — ₹${creditsPurchase.credits_added} plan credits added`,
+        `purchase_${creditsPurchase.id}`,
+      );
+      if (!result.credited) {
+        console.log(`Razorpay webhook: gym owner credits purchase ${creditsPurchase.id} already credited — skipping`);
+      }
+      console.log(`Razorpay webhook: payment.captured → gym owner credits purchase ${creditsPurchase.id} credited ₹${creditsPurchase.credits_added}`);
+      return res.json({ status: 'ok' });
+    }
+
+    // ── Course enrollment ─────────────────────────────────────────────────────
+    const courseRows = await query<{ id: number }>(
+      'SELECT id FROM course_enrollments WHERE razorpay_order_id = ? LIMIT 1',
+      [orderId],
+    );
+    if (courseRows[0]) {
+      const enrollment = await getCourseEnrollmentById(courseRows[0].id);
+      if (!enrollment) {
+        console.log(`Razorpay webhook: course enrollment ${courseRows[0].id} not found — ignoring`);
+        return res.json({ status: 'ignored' });
+      }
+      if (enrollment.payment_status === 'paid') {
+        console.log(`Razorpay webhook: course enrollment ${enrollment.id} already paid — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      const updated = await markCourseEnrollmentPaid(enrollment.id, paymentId, '');
+      if (!updated) {
+        console.log(`Razorpay webhook: course enrollment ${enrollment.id} lost concurrent update — skipping`);
+        return res.json({ status: 'already_paid' });
+      }
+      const amountPaid = enrollment.amount_paid ?? enrollment.course_fee;
+      void sendCapiPurchase({
+        eventId:    orderId,
+        value:      amountPaid,
+        currency:   'INR',
+        funnelType: 'certification_course',
+        email:      enrollment.email,
+        phone:      enrollment.phone,
+      }).catch((err) => console.error('[CAPI] webhook certification_course purchase failed:', err));
+      // Send confirmation emails
+      void (async () => {
+        try {
+          const userMail  = coursePaymentSuccessUserEmail(enrollment.name, {
+            enrollmentId: enrollment.id, email: enrollment.email,
+            phone: enrollment.phone, amountPaid, razorpayPaymentId: paymentId,
+          });
+          const adminMail = coursePaymentSuccessAdminEmail({
+            enrollmentId: enrollment.id, name: enrollment.name,
+            email: enrollment.email, phone: enrollment.phone,
+            amountPaid, razorpayPaymentId: paymentId, razorpayOrderId: orderId,
+          });
+          await Promise.all([
+            sendEmail({ to: enrollment.email, subject: userMail.subject,  html: userMail.html,  text: userMail.text }),
+            sendEmail({ to: env.ADMIN_EMAIL,  subject: adminMail.subject, html: adminMail.html, text: adminMail.text }),
+          ]);
+          await sendCoursePaymentWhatsApp(enrollment.phone, enrollment.name, amountPaid, enrollment.id);
+        } catch (e) {
+          console.error('[webhook] course enrollment post-payment notification error:', e);
+        }
+      })();
+      console.log(`Razorpay webhook: payment.captured → course enrollment ${enrollment.id} marked paid`);
       return res.json({ status: 'ok' });
     }
 

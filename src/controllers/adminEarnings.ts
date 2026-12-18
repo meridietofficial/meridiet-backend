@@ -1,12 +1,16 @@
 import type { Request, Response } from 'express';
-import { query } from '../config/database';
+import { query, execute } from '../config/database';
 import { getSetting } from '../models/Setting';
-import { adminCreditEarningsWallet, adminCreditPlanCredits } from '../models/DietitianWallet';
+import { adminCreditEarningsWallet, adminCreditPlanCredits, creditRegistrationBonus } from '../models/DietitianWallet';
+import { activateDietitianSubscription, verifyDietitian, findDietitianById } from '../models/Dietitian';
+import { activateGymOwnerSubscription } from '../models/GymOwner';
+import { sendEmail } from '../services/email';
+import { dietitianApprovedEmail } from '../services/emails/dietitianApproved';
 import { successResponse, errorResponse } from '../utils/response';
 
-type EarningMode = 'diet_plans' | 'appointments' | 'registrations' | 'courses';
+type EarningMode = 'diet_plans' | 'appointments' | 'dietitian_registration' | 'gym_registration' | 'courses' | 'dietitian_recharge' | 'gym_recharge';
 
-const VALID_MODES: EarningMode[] = ['diet_plans', 'appointments', 'registrations', 'courses'];
+const VALID_MODES: EarningMode[] = ['diet_plans', 'appointments', 'dietitian_registration', 'gym_registration', 'courses', 'dietitian_recharge', 'gym_recharge'];
 
 async function fetchCommissionPct(): Promise<number> {
   const raw = await getSetting('platform_commission_pct');
@@ -217,7 +221,7 @@ async function getAppointmentEarnings(search: string | undefined, status: string
 
 // ── Dietitian Registration Fees ───────────────────────────────────────────────
 
-async function getRegistrationEarnings(search: string | undefined, status: string, page: number, limit: number) {
+async function getDietitianRegistrationEarnings(search: string | undefined, status: string, page: number, limit: number) {
   const offset = (page - 1) * limit;
 
   const statusCond =
@@ -225,73 +229,106 @@ async function getRegistrationEarnings(search: string | undefined, status: strin
     status === 'pending' ? `AND p.status = 'pending'` :
     status === 'failed'  ? `AND p.status = 'failed'` : '';
 
-  const searchCond = search ? `AND (p.email LIKE ? OR p.razorpay_order_id LIKE ? OR p.razorpay_payment_id LIKE ? OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.fullName')), u.full_name) LIKE ? OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.phone')), u.phone_number) LIKE ?)` : '';
+  const searchCond = search
+    ? `AND (p.email LIKE ? OR p.razorpay_order_id LIKE ? OR p.razorpay_payment_id LIKE ?
+           OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.fullName')), u.full_name) LIKE ?
+           OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.phone')), u.phone_number) LIKE ?)`
+    : '';
   const searchParams = search ? [`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`] : [];
 
   const baseWhere = `WHERE 1=1 ${statusCond} ${searchCond}`;
+  const joins = `FROM dietitian_registration_payments p
+    LEFT JOIN dietitians d ON d.id = p.dietitian_id
+    LEFT JOIN users u ON u.id = d.user_id AND u.is_delete = 0`;
 
   const [rows, countRows, summaryRows] = await Promise.all([
     query<{
-      id: number;
-      name: string | null;
-      phone: string | null;
-      email: string;
-      amount: number;
-      status: string;
-      razorpay_order_id: string | null;
-      razorpay_payment_id: string | null;
-      payment_verified_at: string | null;
-      created_at: string;
+      id: number; name: string | null; phone: string | null; email: string;
+      amount: number; status: string; razorpay_order_id: string | null;
+      razorpay_payment_id: string | null; payment_verified_at: string | null; created_at: string;
     }>(
       `SELECT p.id,
-              COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.fullName')), u.full_name)    AS name,
-              COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.phone')),    u.phone_number) AS phone,
-              p.email, p.amount, p.status,
-              p.razorpay_order_id, p.razorpay_payment_id,
+              COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.fullName')), u.full_name) AS name,
+              COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.registration_data, '$.phone')), u.phone_number) AS phone,
+              p.email, p.amount, p.status, p.razorpay_order_id, p.razorpay_payment_id,
               DATE_FORMAT(p.payment_verified_at, '%Y-%m-%d %H:%i:%s') AS payment_verified_at,
               DATE_FORMAT(p.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
-       FROM dietitian_registration_payments p
-       LEFT JOIN dietitians d ON d.id = p.dietitian_id
-       LEFT JOIN users u      ON u.id = d.user_id AND u.is_delete = 0
-       ${baseWhere}
-       ORDER BY p.created_at DESC
-       LIMIT ${limit} OFFSET ${offset}`,
+       ${joins} ${baseWhere}
+       ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       searchParams,
     ),
-    query<{ total: number }>(
-      `SELECT COUNT(*) AS total
-       FROM dietitian_registration_payments p
-       LEFT JOIN dietitians d ON d.id = p.dietitian_id
-       LEFT JOIN users u      ON u.id = d.user_id AND u.is_delete = 0
-       ${baseWhere}`,
-      searchParams,
-    ),
+    query<{ total: number }>(`SELECT COUNT(*) AS total ${joins} ${baseWhere}`, searchParams),
     query<{ total_revenue: number; paid_count: number; pending_count: number; failed_count: number }>(
-      `SELECT
-         COALESCE(SUM(CASE WHEN p.status = 'paid' THEN p.amount ELSE 0 END), 0) AS total_revenue,
-         SUM(p.status = 'paid')    AS paid_count,
-         SUM(p.status = 'pending') AS pending_count,
-         SUM(p.status = 'failed')  AS failed_count
-       FROM dietitian_registration_payments p
-       LEFT JOIN dietitians d ON d.id = p.dietitian_id
-       LEFT JOIN users u      ON u.id = d.user_id AND u.is_delete = 0
-       ${baseWhere}`,
+      `SELECT COALESCE(SUM(CASE WHEN p.status='paid' THEN p.amount ELSE 0 END),0) AS total_revenue,
+              SUM(p.status='paid') AS paid_count, SUM(p.status='pending') AS pending_count,
+              SUM(p.status='failed') AS failed_count
+       ${joins} ${baseWhere}`,
       searchParams,
     ),
   ]);
 
   const s = summaryRows[0];
   return {
-    summary: {
-      total_revenue: Number(s?.total_revenue ?? 0),
-      paid_count:    Number(s?.paid_count    ?? 0),
-      pending_count: Number(s?.pending_count ?? 0),
-      failed_count:  Number(s?.failed_count  ?? 0),
-    },
+    summary: { total_revenue: Number(s?.total_revenue ?? 0), paid_count: Number(s?.paid_count ?? 0), pending_count: Number(s?.pending_count ?? 0), failed_count: Number(s?.failed_count ?? 0) },
     transactions: rows,
     total: Number(countRows[0]?.total ?? 0),
-    page,
-    limit,
+    page, limit,
+  };
+}
+
+// ── Gym Owner Registration Fees ───────────────────────────────────────────────
+
+async function getGymRegistrationEarnings(search: string | undefined, status: string, page: number, limit: number) {
+  const offset = (page - 1) * limit;
+
+  const statusCond =
+    status === 'paid'    ? `AND gp.status = 'paid'` :
+    status === 'pending' ? `AND gp.status = 'pending'` :
+    status === 'failed'  ? `AND gp.status = 'failed'` : '';
+
+  const searchCond = search
+    ? `AND (gp.email LIKE ? OR gp.razorpay_order_id LIKE ? OR gp.razorpay_payment_id LIKE ?
+           OR COALESCE(go.gym_name, u.full_name) LIKE ? OR u.phone_number LIKE ?)`
+    : '';
+  const searchParams = search ? [`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`] : [];
+
+  const baseWhere = `WHERE 1=1 ${statusCond} ${searchCond}`;
+  const joins = `FROM gym_owner_registration_payments gp
+    LEFT JOIN gym_owners go ON go.id = gp.gym_owner_id
+    LEFT JOIN users u ON u.id = go.user_id AND u.is_delete = 0`;
+
+  const [rows, countRows, summaryRows] = await Promise.all([
+    query<{
+      id: number; name: string | null; phone: string | null; email: string;
+      amount: number; status: string; razorpay_order_id: string | null;
+      razorpay_payment_id: string | null; payment_verified_at: string | null; created_at: string;
+    }>(
+      `SELECT gp.id,
+              COALESCE(go.gym_name, u.full_name) AS name,
+              u.phone_number AS phone,
+              gp.email, gp.amount, gp.status, gp.razorpay_order_id, gp.razorpay_payment_id,
+              DATE_FORMAT(gp.payment_verified_at, '%Y-%m-%d %H:%i:%s') AS payment_verified_at,
+              DATE_FORMAT(gp.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+       ${joins} ${baseWhere}
+       ORDER BY gp.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+      searchParams,
+    ),
+    query<{ total: number }>(`SELECT COUNT(*) AS total ${joins} ${baseWhere}`, searchParams),
+    query<{ total_revenue: number; paid_count: number; pending_count: number; failed_count: number }>(
+      `SELECT COALESCE(SUM(CASE WHEN gp.status='paid' THEN gp.amount ELSE 0 END),0) AS total_revenue,
+              SUM(gp.status='paid') AS paid_count, SUM(gp.status='pending') AS pending_count,
+              SUM(gp.status='failed') AS failed_count
+       ${joins} ${baseWhere}`,
+      searchParams,
+    ),
+  ]);
+
+  const s = summaryRows[0];
+  return {
+    summary: { total_revenue: Number(s?.total_revenue ?? 0), paid_count: Number(s?.paid_count ?? 0), pending_count: Number(s?.pending_count ?? 0), failed_count: Number(s?.failed_count ?? 0) },
+    transactions: rows,
+    total: Number(countRows[0]?.total ?? 0),
+    page, limit,
   };
 }
 
@@ -369,12 +406,120 @@ async function getCourseEarnings(search: string | undefined, status: string, pag
   };
 }
 
+// ── Dietitian Plan Credit Recharges ──────────────────────────────────────────
+
+async function getDietitianRechargeEarnings(search: string | undefined, status: string, page: number, limit: number) {
+  const offset = (page - 1) * limit;
+
+  const statusCond =
+    status === 'paid'    ? `AND r.status = 'paid'` :
+    status === 'pending' ? `AND r.status = 'pending'` :
+    status === 'failed'  ? `AND r.status = 'failed'` : '';
+
+  const searchCond = search
+    ? `AND (u.full_name LIKE ? OR u.email LIKE ? OR u.phone_number LIKE ? OR r.order_id LIKE ? OR r.payment_id LIKE ?)`
+    : '';
+  const searchParams = search ? [`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`] : [];
+
+  const baseWhere = `WHERE 1=1 ${statusCond} ${searchCond}`;
+  const joins = `FROM dietitian_wallet_recharges r
+    LEFT JOIN dietitians d ON d.id = r.dietitian_id
+    LEFT JOIN users u ON u.id = d.user_id AND u.is_delete = 0`;
+
+  const [rows, countRows, summaryRows] = await Promise.all([
+    query<{
+      id: number; name: string | null; email: string | null; phone: string | null;
+      amount: number; credits_added: number; status: string;
+      razorpay_order_id: string | null; razorpay_payment_id: string | null;
+      payment_verified_at: string | null; created_at: string;
+    }>(
+      `SELECT r.id, u.full_name AS name, u.email, u.phone_number AS phone,
+              r.amount, r.amount AS credits_added, r.status,
+              r.order_id AS razorpay_order_id, r.payment_id AS razorpay_payment_id,
+              CASE WHEN r.status='paid' THEN DATE_FORMAT(r.updated_at,'%Y-%m-%d %H:%i:%s') ELSE NULL END AS payment_verified_at,
+              DATE_FORMAT(r.created_at,'%Y-%m-%d %H:%i:%s') AS created_at
+       ${joins} ${baseWhere}
+       ORDER BY r.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+      searchParams,
+    ),
+    query<{ total: number }>(`SELECT COUNT(*) AS total ${joins} ${baseWhere}`, searchParams),
+    query<{ total_revenue: number; total_credits_sold: number; paid_count: number; pending_count: number; failed_count: number }>(
+      `SELECT COALESCE(SUM(CASE WHEN r.status='paid' THEN r.amount ELSE 0 END),0) AS total_revenue,
+              COALESCE(SUM(CASE WHEN r.status='paid' THEN r.amount ELSE 0 END),0) AS total_credits_sold,
+              SUM(r.status='paid') AS paid_count, SUM(r.status='pending') AS pending_count,
+              SUM(r.status='failed') AS failed_count
+       ${joins} ${baseWhere}`,
+      searchParams,
+    ),
+  ]);
+
+  const s = summaryRows[0];
+  return {
+    summary: { total_revenue: Number(s?.total_revenue ?? 0), total_credits_sold: Number(s?.total_credits_sold ?? 0), paid_count: Number(s?.paid_count ?? 0), pending_count: Number(s?.pending_count ?? 0), failed_count: Number(s?.failed_count ?? 0) },
+    transactions: rows,
+    total: Number(countRows[0]?.total ?? 0),
+    page, limit,
+  };
+}
+
+// ── Gym Owner Plan Credit Purchases ──────────────────────────────────────────
+
+async function getGymRechargeEarnings(search: string | undefined, status: string, page: number, limit: number) {
+  const offset = (page - 1) * limit;
+
+  const statusCond =
+    status === 'paid'    ? `AND p.status = 'paid'` :
+    status === 'pending' ? `AND p.status = 'pending'` :
+    status === 'failed'  ? `AND p.status = 'failed'` : '';
+
+  const searchCond = search
+    ? `AND (COALESCE(go.gym_name, u.full_name) LIKE ? OR u.email LIKE ? OR u.phone_number LIKE ? OR p.razorpay_order_id LIKE ? OR p.razorpay_payment_id LIKE ?)`
+    : '';
+  const searchParams = search ? [`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`] : [];
+
+  const baseWhere = `WHERE 1=1 ${statusCond} ${searchCond}`;
+  const joins = `FROM gym_owner_credits_purchases p
+    LEFT JOIN gym_owners go ON go.id = p.gym_owner_id
+    LEFT JOIN users u ON u.id = go.user_id AND u.is_delete = 0`;
+
+  const [rows, countRows, summaryRows] = await Promise.all([
+    query<{
+      id: number; name: string | null; email: string | null; phone: string | null;
+      amount: number; credits_added: number; status: string;
+      razorpay_order_id: string | null; razorpay_payment_id: string | null;
+      payment_verified_at: string | null; created_at: string;
+    }>(
+      `SELECT p.id, COALESCE(go.gym_name, u.full_name) AS name, u.email, u.phone_number AS phone,
+              p.amount, p.credits_added, p.status,
+              p.razorpay_order_id, p.razorpay_payment_id,
+              CASE WHEN p.status='paid' THEN DATE_FORMAT(p.updated_at,'%Y-%m-%d %H:%i:%s') ELSE NULL END AS payment_verified_at,
+              DATE_FORMAT(p.created_at,'%Y-%m-%d %H:%i:%s') AS created_at
+       ${joins} ${baseWhere}
+       ORDER BY p.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+      searchParams,
+    ),
+    query<{ total: number }>(`SELECT COUNT(*) AS total ${joins} ${baseWhere}`, searchParams),
+    query<{ total_revenue: number; total_credits_sold: number; paid_count: number; pending_count: number; failed_count: number }>(
+      `SELECT COALESCE(SUM(CASE WHEN p.status='paid' THEN p.amount ELSE 0 END),0) AS total_revenue,
+              COALESCE(SUM(CASE WHEN p.status='paid' THEN p.credits_added ELSE 0 END),0) AS total_credits_sold,
+              SUM(p.status='paid') AS paid_count, SUM(p.status='pending') AS pending_count,
+              SUM(p.status='failed') AS failed_count
+       ${joins} ${baseWhere}`,
+      searchParams,
+    ),
+  ]);
+
+  const s = summaryRows[0];
+  return {
+    summary: { total_revenue: Number(s?.total_revenue ?? 0), total_credits_sold: Number(s?.total_credits_sold ?? 0), paid_count: Number(s?.paid_count ?? 0), pending_count: Number(s?.pending_count ?? 0), failed_count: Number(s?.failed_count ?? 0) },
+    transactions: rows,
+    total: Number(countRows[0]?.total ?? 0),
+    page, limit,
+  };
+}
+
 // ── Controller ────────────────────────────────────────────────────────────────
 
-// GET /api/v1/admin/earnings?mode=diet_plans|appointments|registrations|courses
-//   &status=all|paid|pending|failed|refunded
-//   &search=...
-//   &page=1&limit=10
 export const getAdminEarnings = async (req: Request, res: Response) => {
   try {
     const mode   = (req.query.mode   as string) ?? 'diet_plans';
@@ -388,14 +533,14 @@ export const getAdminEarnings = async (req: Request, res: Response) => {
     }
 
     let data;
-    if (mode === 'diet_plans') {
-      data = await getDietPlanEarnings(search, status, page, limit);
-    } else if (mode === 'appointments') {
-      data = await getAppointmentEarnings(search, status, page, limit);
-    } else if (mode === 'registrations') {
-      data = await getRegistrationEarnings(search, status, page, limit);
-    } else {
-      data = await getCourseEarnings(search, status, page, limit);
+    switch (mode) {
+      case 'diet_plans':             data = await getDietPlanEarnings(search, status, page, limit);             break;
+      case 'appointments':           data = await getAppointmentEarnings(search, status, page, limit);           break;
+      case 'dietitian_registration': data = await getDietitianRegistrationEarnings(search, status, page, limit); break;
+      case 'gym_registration':       data = await getGymRegistrationEarnings(search, status, page, limit);       break;
+      case 'courses':                data = await getCourseEarnings(search, status, page, limit);                break;
+      case 'dietitian_recharge':     data = await getDietitianRechargeEarnings(search, status, page, limit);     break;
+      case 'gym_recharge':           data = await getGymRechargeEarnings(search, status, page, limit);           break;
     }
 
     return successResponse(res, 200, 'Earnings fetched successfully', { mode, ...data });
@@ -494,6 +639,118 @@ export const adminCreditEarningsHandler = async (req: Request, res: Response) =>
     });
   } catch (err) {
     console.error('adminCreditEarnings error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// POST /api/v1/admin/earnings/registrations/:id/mark-paid
+// Manually marks a dietitian registration-fee payment as paid (QR / offline UPI).
+// Runs the same flow as the online verify-payment endpoint:
+//   1. dietitian_registration_payments → status = 'paid'
+//   2. dietitians                      → subscription_status = 'active'
+//   3. dietitian_wallet_transactions   → +500 plan_credits registration bonus
+export const adminMarkRegistrationPaid = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!id) return errorResponse(res, 400, 'Invalid id');
+
+    const rows = await query<{
+      id: number;
+      email: string;
+      dietitian_id: number | null;
+      amount: number;
+      status: string;
+    }>('SELECT id, email, dietitian_id, amount, status FROM dietitian_registration_payments WHERE id = ? LIMIT 1', [id]);
+
+    if (!rows[0]) return errorResponse(res, 404, 'Registration payment not found');
+
+    const rec = rows[0];
+    if (rec.status === 'paid') return errorResponse(res, 409, 'Already marked as paid');
+    if (!rec.dietitian_id)    return errorResponse(res, 400, 'No dietitian linked to this payment record');
+
+    await execute(
+      `UPDATE dietitian_registration_payments
+          SET status              = 'paid',
+              razorpay_payment_id = 'manual_admin_completion',
+              razorpay_signature  = 'manual_admin_completion',
+              payment_verified_at = NOW()
+        WHERE id = ? AND status != 'paid'`,
+      [rec.id],
+    );
+
+    await activateDietitianSubscription(rec.dietitian_id);
+
+    // Verify the dietitian — sets is_verified = 1, removes from pending requests.
+    // Guard: only verify if not already verified (avoids overwriting trial/active logic).
+    const dietitian = await findDietitianById(rec.dietitian_id);
+    if (dietitian && !dietitian.is_verified) {
+      await verifyDietitian(rec.dietitian_id);
+      if (dietitian.email) {
+        const { subject, html, text } = dietitianApprovedEmail(dietitian.full_name ?? '');
+        void sendEmail({ to: dietitian.email, subject, html, text })
+          .catch((err) => console.error('Dietitian approval email failed:', err));
+      }
+    }
+
+    const { credited } = await creditRegistrationBonus(rec.dietitian_id);
+
+    return successResponse(res, 200, 'Payment marked as paid successfully', {
+      id:                  rec.id,
+      dietitian_id:        rec.dietitian_id,
+      email:               rec.email,
+      amount:              rec.amount,
+      status:              'paid',
+      bonus_credited:      credited,
+    });
+  } catch (err) {
+    console.error('adminMarkRegistrationPaid error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// POST /api/v1/admin/earnings/gym-owner-registrations/:id/mark-paid
+// Manually marks a gym owner registration payment as paid (QR / offline UPI).
+//   1. gym_owner_registration_payments → status = 'paid'
+//   2. gym_owners                      → subscription_status = 'active'
+export const adminMarkGymOwnerRegistrationPaid = async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!id) return errorResponse(res, 400, 'Invalid id');
+
+    const rows = await query<{
+      id: number;
+      email: string;
+      gym_owner_id: number;
+      amount: number;
+      status: string;
+    }>('SELECT id, email, gym_owner_id, amount, status FROM gym_owner_registration_payments WHERE id = ? LIMIT 1', [id]);
+
+    if (!rows[0]) return errorResponse(res, 404, 'Registration payment not found');
+
+    const rec = rows[0];
+    if (rec.status === 'paid') return errorResponse(res, 409, 'Already marked as paid');
+
+    await execute(
+      `UPDATE gym_owner_registration_payments
+          SET status              = 'paid',
+              razorpay_payment_id = 'manual_admin_completion',
+              razorpay_signature  = 'manual_admin_completion',
+              payment_verified_at = NOW()
+        WHERE id = ? AND status != 'paid'`,
+      [rec.id],
+    );
+
+    await activateGymOwnerSubscription(rec.gym_owner_id);
+
+    return successResponse(res, 200, 'Payment marked as paid successfully', {
+      id:           rec.id,
+      gym_owner_id: rec.gym_owner_id,
+      email:        rec.email,
+      amount:       rec.amount,
+      status:       'paid',
+    });
+  } catch (err) {
+    console.error('adminMarkGymOwnerRegistrationPaid error:', err);
     return errorResponse(res, 500, 'Something went wrong');
   }
 };

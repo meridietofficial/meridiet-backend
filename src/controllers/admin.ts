@@ -494,9 +494,10 @@ export const getDashboardStats = async (req: Request, res: Response) => {
     // Same filter as the Consultations Overview graph
     const consultFilter = "appointment_source = 'platform' AND session_type = 'video_call' AND payment_status = 'paid' AND status != 'cancelled'";
 
-    const [usersData, dietitiansData, consultationsData, revenueData, dietChartsData] = await Promise.all([
+    const [usersData, dietitiansData, gymOwnersData, consultationsData, revenueData, dietChartsData] = await Promise.all([
       query<{ total: number }>(`SELECT COUNT(*) AS total FROM users WHERE role = 'user' AND is_delete = 0 ${curFilter}`, curP),
-      query<{ total: number }>(`SELECT COUNT(*) AS total FROM dietitians WHERE 1=1 ${curFilter}`, curP),
+      query<{ total: number }>(`SELECT COUNT(*) AS total FROM dietitians WHERE subscription_status = 'active' ${curFilter}`, curP),
+      query<{ total: number }>(`SELECT COUNT(*) AS total FROM gym_owners WHERE subscription_status = 'active' ${curFilter}`, curP),
       query<{ total: number }>(`SELECT COUNT(*) AS total FROM appointments WHERE ${consultFilter} ${apptDateFilter}`, apptCurP),
       query<{ total: number }>(
         `SELECT (
@@ -516,6 +517,7 @@ export const getDashboardStats = async (req: Request, res: Response) => {
 
     const totalUsers         = Number(usersData[0]?.total         ?? 0);
     const totalDietitians    = Number(dietitiansData[0]?.total    ?? 0);
+    const totalGymOwners     = Number(gymOwnersData[0]?.total     ?? 0);
     const totalConsultations = Number(consultationsData[0]?.total ?? 0);
     const totalRevenue       = Number(revenueData[0]?.total       ?? 0);
 
@@ -529,9 +531,10 @@ export const getDashboardStats = async (req: Request, res: Response) => {
     let changes = null;
     if (range) {
       const prevFilter = 'AND created_at BETWEEN ? AND ?';
-      const [pu, pd, pc, pr, pdc] = await Promise.all([
+      const [pu, pd, pgo, pc, pr, pdc] = await Promise.all([
         query<{ total: number }>(`SELECT COUNT(*) AS total FROM users WHERE role = 'user' AND is_delete = 0 ${prevFilter}`, prevP),
-        query<{ total: number }>(`SELECT COUNT(*) AS total FROM dietitians WHERE 1=1 ${prevFilter}`, prevP),
+        query<{ total: number }>(`SELECT COUNT(*) AS total FROM dietitians WHERE subscription_status = 'active' ${prevFilter}`, prevP),
+        query<{ total: number }>(`SELECT COUNT(*) AS total FROM gym_owners WHERE subscription_status = 'active' ${prevFilter}`, prevP),
         query<{ total: number }>(`SELECT COUNT(*) AS total FROM appointments WHERE ${consultFilter} AND appointment_date BETWEEN ? AND ?`, apptPrevP),
         query<{ total: number }>(
           `SELECT (
@@ -550,6 +553,7 @@ export const getDashboardStats = async (req: Request, res: Response) => {
       changes = {
         totalUsers:         pctChange(totalUsers,         Number(pu[0]?.total  ?? 0)),
         totalDietitians:    pctChange(totalDietitians,    Number(pd[0]?.total  ?? 0)),
+        totalGymOwners:     pctChange(totalGymOwners,     Number(pgo[0]?.total ?? 0)),
         totalConsultations: pctChange(totalConsultations, Number(pc[0]?.total  ?? 0)),
         totalRevenue:       pctChange(totalRevenue,       Number(pr[0]?.total  ?? 0)),
         dietChartRequests:  pctChange(totalDietCharts,    Number(pdc[0]?.total ?? 0)),
@@ -559,6 +563,7 @@ export const getDashboardStats = async (req: Request, res: Response) => {
     return successResponse(res, 200, 'Dashboard stats fetched successfully', {
       totalUsers,
       totalDietitians,
+      totalGymOwners,
       totalConsultations,
       totalRevenue,
       dietChartRequests: { total: totalDietCharts, byPlan },
@@ -576,119 +581,94 @@ export const getDashboardStats = async (req: Request, res: Response) => {
 export const getDashboardRevenue = async (req: Request, res: Response) => {
   try {
     const { from, to } = req.query as { from?: string; to?: string };
-    const period       = ['daily', 'weekly', 'monthly'].includes(req.query.period as string)
+    const period = ['daily', 'weekly', 'monthly'].includes(req.query.period as string)
       ? (req.query.period as string) : 'daily';
     const range = buildDateRange(from, to);
 
     const dateFilter = range ? 'AND created_at BETWEEN ? AND ?' : '';
-    const curP       = range ? [range.current.from, range.current.to] : [];
-    const prevP      = range ? [range.prev.from,    range.prev.to]    : [];
+    const curP  = range ? [range.current.from, range.current.to] : [];
+    const prevP = range ? [range.prev.from,    range.prev.to]    : [];
 
-    interface RevRow { grp_key: string; week_start?: string; revenue: number; }
+    // All revenue sources — order defines the column positions in the breakdown
+    const sources = [
+      { col: 'diet_plan',          table: 'payments',                        amtExpr: 'COALESCE(final_amount, amount)',        cond: "status = 'paid' AND diet_form_id IS NOT NULL" },
+      { col: 'appointment',        table: 'appointments',                    amtExpr: 'COALESCE(final_amount, fee)',            cond: "payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL)" },
+      { col: 'dietitian_reg',      table: 'dietitian_registration_payments', amtExpr: 'amount',                                cond: "status = 'paid'" },
+      { col: 'gym_reg',            table: 'gym_owner_registration_payments', amtExpr: 'amount',                                cond: "status = 'paid'" },
+      { col: 'dietitian_recharge', table: 'dietitian_wallet_recharges',      amtExpr: 'amount',                                cond: "status = 'paid'" },
+      { col: 'gym_recharge',       table: 'gym_owner_credits_purchases',     amtExpr: 'amount',                                cond: "status = 'paid'" },
+      { col: 'courses',            table: 'course_enrollments',              amtExpr: 'COALESCE(amount_paid, course_fee)',      cond: "payment_status = 'paid'" },
+    ];
 
-    // Group by IST date so chart buckets match the admin's IST day/week/month.
-    // created_at is stored in UTC → CONVERT_TZ shifts it to IST before grouping.
-    // Each chart query UNIONs diet-form payments + dietitian registration payments.
-    let chartSQL: string;
+    // Build grouping expressions for IST bucketing
+    const ist = "CONVERT_TZ(created_at, '+00:00', '+05:30')";
+    let grpExpr: string, grpBy: string, weekStartSel = '', outerWeekSel = '';
     if (period === 'weekly') {
-      chartSQL = `
-        SELECT grp_key, MIN(week_start) AS week_start, SUM(revenue) AS revenue FROM (
-          SELECT CAST(YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1) AS CHAR) AS grp_key,
-                 DATE_FORMAT(MIN(CONVERT_TZ(created_at, '+00:00', '+05:30')), '%Y-%m-%d') AS week_start,
-                 COALESCE(SUM(COALESCE(final_amount, amount)), 0) AS revenue
-            FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL ${dateFilter}
-           GROUP BY YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1)
-          UNION ALL
-          SELECT CAST(YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1) AS CHAR) AS grp_key,
-                 DATE_FORMAT(MIN(CONVERT_TZ(created_at, '+00:00', '+05:30')), '%Y-%m-%d') AS week_start,
-                 COALESCE(SUM(amount), 0) AS revenue
-            FROM dietitian_registration_payments WHERE status = 'paid' ${dateFilter}
-           GROUP BY YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1)
-          UNION ALL
-          SELECT CAST(YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1) AS CHAR) AS grp_key,
-                 DATE_FORMAT(MIN(CONVERT_TZ(created_at, '+00:00', '+05:30')), '%Y-%m-%d') AS week_start,
-                 COALESCE(SUM(COALESCE(final_amount, fee)), 0) AS revenue
-            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
-           GROUP BY YEARWEEK(CONVERT_TZ(created_at, '+00:00', '+05:30'), 1)
-        ) combined
-        GROUP BY grp_key ORDER BY grp_key ASC`;
+      grpExpr      = `CAST(YEARWEEK(${ist}, 1) AS CHAR)`;
+      grpBy        = `YEARWEEK(${ist}, 1)`;
+      weekStartSel = `, DATE_FORMAT(MIN(${ist}), '%Y-%m-%d') AS week_start`;
+      outerWeekSel = ', MIN(week_start) AS week_start';
     } else if (period === 'monthly') {
-      chartSQL = `
-        SELECT grp_key, SUM(revenue) AS revenue FROM (
-          SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m') AS grp_key,
-                 COALESCE(SUM(COALESCE(final_amount, amount)), 0) AS revenue
-            FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL ${dateFilter}
-           GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m')
-          UNION ALL
-          SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m') AS grp_key,
-                 COALESCE(SUM(amount), 0) AS revenue
-            FROM dietitian_registration_payments WHERE status = 'paid' ${dateFilter}
-           GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m')
-          UNION ALL
-          SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m') AS grp_key,
-                 COALESCE(SUM(COALESCE(final_amount, fee)), 0) AS revenue
-            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
-           GROUP BY DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m')
-        ) combined
-        GROUP BY grp_key ORDER BY grp_key ASC`;
+      grpExpr = `DATE_FORMAT(${ist}, '%Y-%m')`;
+      grpBy   = `DATE_FORMAT(${ist}, '%Y-%m')`;
     } else {
-      chartSQL = `
-        SELECT grp_key, SUM(revenue) AS revenue FROM (
-          SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m-%d') AS grp_key,
-                 COALESCE(SUM(COALESCE(final_amount, amount)), 0) AS revenue
-            FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL ${dateFilter}
-           GROUP BY DATE(CONVERT_TZ(created_at, '+00:00', '+05:30'))
-          UNION ALL
-          SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m-%d') AS grp_key,
-                 COALESCE(SUM(amount), 0) AS revenue
-            FROM dietitian_registration_payments WHERE status = 'paid' ${dateFilter}
-           GROUP BY DATE(CONVERT_TZ(created_at, '+00:00', '+05:30'))
-          UNION ALL
-          SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', '+05:30'), '%Y-%m-%d') AS grp_key,
-                 COALESCE(SUM(COALESCE(final_amount, fee)), 0) AS revenue
-            FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}
-           GROUP BY DATE(CONVERT_TZ(created_at, '+00:00', '+05:30'))
-        ) combined
-        GROUP BY grp_key ORDER BY grp_key ASC`;
+      grpExpr = `DATE_FORMAT(${ist}, '%Y-%m-%d')`;
+      grpBy   = `DATE(${ist})`;
     }
 
-    const dietRegFilter = range ? 'AND created_at BETWEEN ? AND ?' : '';
+    // Each UNION member contributes one category; all others are 0
+    const cols = sources.map(s => s.col);
+    const innerQueries = sources.map((s, i) => {
+      const catCols = cols.map((col, j) =>
+        j === i ? `COALESCE(SUM(${s.amtExpr}), 0) AS ${col}` : `0 AS ${col}`
+      ).join(', ');
+      return `SELECT ${grpExpr} AS grp_key${weekStartSel}, ${catCols}
+              FROM ${s.table} WHERE ${s.cond} ${dateFilter}
+              GROUP BY ${grpBy}`;
+    });
 
-    const [chartRows, totalData, prevData, dietRegData] = await Promise.all([
-      query<RevRow>(chartSQL, [...curP, ...curP, ...curP]),
-      query<{ total: number }>(
-        `SELECT (
-           COALESCE((SELECT SUM(COALESCE(final_amount, amount)) FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL ${dateFilter}), 0) +
-           COALESCE((SELECT SUM(amount) FROM dietitian_registration_payments WHERE status = 'paid' ${dateFilter}), 0) +
-           COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) ${dateFilter}), 0)
-         ) AS total`,
-        [...curP, ...curP, ...curP],
-      ),
+    const outerCols    = cols.map(c => `SUM(${c}) AS ${c}`).join(', ');
+    const outerRevenue = cols.map(c => `SUM(${c})`).join(' + ');
+    const chartSQL = `
+      SELECT grp_key${outerWeekSel}, ${outerCols}, (${outerRevenue}) AS revenue
+      FROM (${innerQueries.join(' UNION ALL ')}) combined
+      GROUP BY grp_key ORDER BY grp_key ASC`;
+
+    // Total and prev-period totals (scalar subquery per source)
+    const totalSubs = sources.map(s => `COALESCE((SELECT SUM(${s.amtExpr}) FROM ${s.table} WHERE ${s.cond} ${dateFilter}), 0)`);
+    const prevSubs  = sources.map(s => `COALESCE((SELECT SUM(${s.amtExpr}) FROM ${s.table} WHERE ${s.cond} AND created_at BETWEEN ? AND ?), 0)`);
+
+    interface RevRow {
+      grp_key: string; week_start?: string; revenue: number;
+      diet_plan: number; appointment: number; dietitian_reg: number;
+      gym_reg: number; dietitian_recharge: number; gym_recharge: number; courses: number;
+    }
+
+    const [chartRows, totalData, prevData] = await Promise.all([
+      query<RevRow>(chartSQL, sources.flatMap(() => curP)),
+      query<{ total: number }>(`SELECT (${totalSubs.join(' + ')}) AS total`, sources.flatMap(() => curP)),
       range
-        ? query<{ total: number }>(
-            `SELECT (
-               COALESCE((SELECT SUM(COALESCE(final_amount, amount)) FROM payments WHERE status = 'paid' AND diet_form_id IS NOT NULL AND created_at BETWEEN ? AND ?), 0) +
-               COALESCE((SELECT SUM(amount) FROM dietitian_registration_payments WHERE status = 'paid' AND created_at BETWEEN ? AND ?), 0) +
-               COALESCE((SELECT SUM(COALESCE(final_amount, fee)) FROM appointments WHERE payment_status = 'paid' AND appointment_source = 'platform' AND session_type IN ('video_call', 'in_person') AND (payment_method = 'razorpay' OR payment_method IS NULL) AND created_at BETWEEN ? AND ?), 0)
-             ) AS total`,
-            [...prevP, ...prevP, ...prevP],
-          )
+        ? query<{ total: number }>(`SELECT (${prevSubs.join(' + ')}) AS total`, sources.flatMap(() => prevP))
         : Promise.resolve([{ total: 0 }]),
-      query<{ count: number }>(
-        `SELECT COUNT(*) AS count FROM dietitians ${dietRegFilter ? `WHERE ${dietRegFilter.replace('AND ', '')}` : ''}`,
-        curP,
-      ),
     ]);
 
-    const total                  = Number(totalData[0]?.total    ?? 0);
-    const prevTotal              = Number(prevData[0]?.total     ?? 0);
-    const dietitianRegistrations = Number(dietRegData[0]?.count  ?? 0);
+    const total     = Number(totalData[0]?.total ?? 0);
+    const prevTotal = Number(prevData[0]?.total  ?? 0);
 
     return successResponse(res, 200, 'Dashboard revenue fetched successfully', {
       total,
       change: range ? pctChange(total, prevTotal) : null,
-      dietitianRegistrations,
-      data: chartRows.map(r => ({ label: fmtPeriodLabel(period, r.grp_key, r.week_start), revenue: Number(r.revenue) })),
+      data: chartRows.map(r => ({
+        label:              fmtPeriodLabel(period, r.grp_key, r.week_start),
+        revenue:            Number(r.revenue),
+        diet_plan:          Number(r.diet_plan),
+        appointment:        Number(r.appointment),
+        dietitian_reg:      Number(r.dietitian_reg),
+        gym_reg:            Number(r.gym_reg),
+        dietitian_recharge: Number(r.dietitian_recharge),
+        gym_recharge:       Number(r.gym_recharge),
+        courses:            Number(r.courses),
+      })),
     });
   } catch (err) {
     console.error('Dashboard revenue error:', err);
@@ -1027,6 +1007,52 @@ export const getDashboardRecentRegistrations = async (req: Request, res: Respons
     return successResponse(res, 200, 'Recent registrations fetched successfully', { registrations: rows });
   } catch (err) {
     console.error('Dashboard recent registrations error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// GET /api/v1/admin/dashboard-recent-gym-registrations?limit=5&from=YYYY-MM-DD&to=YYYY-MM-DD
+export const getDashboardRecentGymRegistrations = async (req: Request, res: Response) => {
+  try {
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 5));
+    const from  = req.query.from as string | undefined;
+    const to    = req.query.to   as string | undefined;
+
+    const conditions: string[] = ["gp.status = 'paid'"];
+    const params: unknown[] = [];
+
+    if (from) { conditions.push('gp.created_at >= ?'); params.push(from + ' 00:00:00'); }
+    if (to)   { conditions.push('gp.created_at <= ?'); params.push(to   + ' 23:59:59'); }
+
+    const rows = await query<{
+      id: number;
+      name: string | null;
+      phone: string | null;
+      email: string;
+      amount: number;
+      razorpay_payment_id: string | null;
+      payment_verified_at: string | null;
+      created_at: string;
+    }>(
+      `SELECT gp.id,
+              COALESCE(go.gym_name, u.full_name) AS name,
+              u.phone_number AS phone,
+              gp.email, gp.amount,
+              gp.razorpay_payment_id,
+              DATE_FORMAT(gp.payment_verified_at, '%Y-%m-%d %H:%i:%s') AS payment_verified_at,
+              DATE_FORMAT(gp.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+       FROM gym_owner_registration_payments gp
+       LEFT JOIN gym_owners go ON go.id = gp.gym_owner_id
+       LEFT JOIN users u ON u.id = go.user_id AND u.is_delete = 0
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY gp.created_at DESC
+       LIMIT ${limit}`,
+      params,
+    );
+
+    return successResponse(res, 200, 'Recent gym registrations fetched successfully', { registrations: rows });
+  } catch (err) {
+    console.error('Dashboard recent gym registrations error:', err);
     return errorResponse(res, 500, 'Something went wrong');
   }
 };

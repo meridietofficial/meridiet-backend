@@ -31,6 +31,18 @@ export const getLatestOtp = async (phoneCode: string, phoneNumber: string): Prom
   return rows[0] ?? null;
 };
 
+// Returns the most recent OTP if it was sent within the last 60 seconds (cooldown guard)
+export const getRecentOtp = async (phoneCode: string, phoneNumber: string): Promise<PhoneOtp | null> => {
+  const rows = await query<PhoneOtp>(
+    `SELECT * FROM phone_otps
+     WHERE phone_code = ? AND phone_number = ? AND verified = 0
+       AND created_at >= NOW() - INTERVAL 60 SECOND
+     ORDER BY created_at DESC LIMIT 1`,
+    [phoneCode, phoneNumber],
+  );
+  return rows[0] ?? null;
+};
+
 export const markOtpVerified = async (phoneCode: string, phoneNumber: string): Promise<void> => {
   await execute(
     `UPDATE phone_otps SET verified = 1

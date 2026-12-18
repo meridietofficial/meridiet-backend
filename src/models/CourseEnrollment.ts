@@ -74,6 +74,21 @@ export const updateCourseEnrollmentPayment = async (
   await execute(`UPDATE course_enrollments SET ${fields.join(', ')} WHERE id = ?`, values);
 };
 
+// Atomic mark-paid used by webhook — returns false if already paid (idempotent)
+export const markCourseEnrollmentPaid = async (
+  id: number,
+  paymentId: string,
+  signature: string,
+): Promise<boolean> => {
+  const result = await execute(
+    `UPDATE course_enrollments
+     SET payment_status = 'paid', razorpay_payment_id = ?, razorpay_signature = ?, payment_verified_at = NOW()
+     WHERE id = ? AND payment_status NOT IN ('paid')`,
+    [paymentId, signature, id],
+  );
+  return result.affectedRows > 0;
+};
+
 export const getAllCourseEnrollments = async (): Promise<CourseEnrollment[]> => {
   return query<CourseEnrollment>('SELECT * FROM course_enrollments ORDER BY created_at DESC');
 };

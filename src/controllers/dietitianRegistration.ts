@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import type { Request, Response } from 'express';
 import { findUserByEmail, findUserByPhoneNumber, createUser } from '../models/User';
 import { findDietitianByRegistrationNumber, findDietitianByUserId, createDietitian } from '../models/Dietitian';
-import { saveOtp, getLatestOtp, getVerifiedOtp, markOtpVerified } from '../models/PhoneOtp';
+import { saveOtp, getLatestOtp, getRecentOtp, getVerifiedOtp, markOtpVerified } from '../models/PhoneOtp';
 import { generateOtp, sendOtp, verifyOtp } from '../services/otp';
 import { successResponse, errorResponse } from '../utils/response';
 import { sendEmail } from '../services/email';
@@ -69,6 +69,10 @@ export const sendRegistrationOtp = async (req: Request, res: Response) => {
         return errorResponse(res, 409, 'Phone number is already registered');
       }
     }
+
+    // Cooldown: if an OTP was already sent in the last 60 seconds, don't send another one
+    const recent = await getRecentOtp(PHONE_CODE, number);
+    if (recent) return successResponse(res, 200, `OTP already sent to ${number}. Please check your messages.`);
 
     const otp = generateOtp();
     await saveOtp(PHONE_CODE, number, otp);

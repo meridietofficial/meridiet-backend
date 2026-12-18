@@ -56,6 +56,7 @@ export interface DietPlan {
   form_id: number;
   user_id: number | null;
   dietitian_id: number | null;
+  gym_owner_id: number | null;
   appointment_id: number | null;
   status: 'generating' | 'completed' | 'failed' | 'draft' | 'archived' | 'sent';
   sent_at: Date | null;
@@ -975,6 +976,80 @@ export const markDietPlanSent = async (id: number) => {
     "UPDATE diet_plans SET status = 'sent', sent_at = NOW() WHERE id = ?",
     [id],
   );
+};
+
+// ── Gym Owner plan functions ───────────────────────────────────────────────────
+
+export const createGymOwnerDraftDietPlan = async (
+  form_id: number,
+  gym_owner_id: number,
+) => {
+  const result = await execute(
+    `INSERT INTO diet_plans
+       (form_id, user_id, dietitian_id, gym_owner_id, appointment_id, status)
+     VALUES (?, NULL, NULL, ?, NULL, 'draft')`,
+    [form_id, gym_owner_id],
+  );
+  const rows = await query<DietPlan>('SELECT * FROM diet_plans WHERE id = ? LIMIT 1', [result.insertId]);
+  return rows[0] ? parse(rows[0]) : null;
+};
+
+export const findDietPlansByGymOwnerId = async (
+  gymOwnerId: number,
+  status: string | undefined,
+  page: number,
+  limit: number,
+) => {
+  const offset = (page - 1) * limit;
+  const whereStatus = status ? 'AND dp.status = ?' : '';
+  const params: unknown[] = status ? [gymOwnerId, status] : [gymOwnerId];
+
+  const [rows, countRows] = await Promise.all([
+    query<DietPlanListRow>(
+      `SELECT
+         dp.id, dp.form_id, dp.appointment_id, dp.user_id,
+         dp.client_name, dp.status, dp.primary_goal, dp.plan_duration, dp.diet_type,
+         dp.pdf_url, dp.created_at, dp.updated_at,
+         NULL                AS appointment_date,
+         NULL                AS slot,
+         NULL                AS user_full_name,
+         NULL                AS user_avatar_url,
+         f.full_name         AS form_full_name,
+         f.age               AS form_age,
+         f.gender            AS form_gender,
+         f.height            AS form_height,
+         f.height_unit       AS form_height_unit,
+         f.weight            AS form_weight,
+         f.weight_unit       AS form_weight_unit,
+         f.goals             AS form_goals,
+         f.activity_level    AS form_activity_level,
+         f.diet_type         AS form_diet_type,
+         f.medical_conditions AS form_medical_conditions,
+         f.plan_type         AS form_plan_type
+       FROM diet_plans dp
+       LEFT JOIN diet_forms f ON dp.form_id = f.id
+       WHERE dp.gym_owner_id = ?
+         ${whereStatus}
+       ORDER BY dp.created_at DESC
+       LIMIT ${limit} OFFSET ${offset}`,
+      params,
+    ),
+    query<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM diet_plans dp
+       WHERE dp.gym_owner_id = ?
+         ${whereStatus}`,
+      params,
+    ),
+  ]);
+
+  const plans = rows.map((r) => ({
+    ...r,
+    client_name:             r.client_name ?? r.form_full_name ?? null,
+    form_goals:              parseJson<string[]>(r.form_goals as unknown as string | null),
+    form_medical_conditions: parseJson<string[]>(r.form_medical_conditions as unknown as string | null),
+  }));
+
+  return { plans, total: countRows[0]?.total ?? 0 };
 };
 
 export const updateDraftPlanData = async (
