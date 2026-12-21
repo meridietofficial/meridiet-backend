@@ -23,6 +23,7 @@ import { partnershipRouter } from './partnership';
 import { sponsorCohortRouter } from './sponsorCohort';
 import { utilsRouter } from './utils';
 import { gymOwnerRouter } from './gymOwner';
+import { franchiseRouter } from './franchise';
 
 export const router = Router();
 
@@ -49,4 +50,5 @@ router.use('/partnership-inquiry', partnershipRouter);
 router.use('/sponsor-cohort', sponsorCohortRouter);
 router.use('/utils', utilsRouter);
 router.use('/gym-owner', gymOwnerRouter);
+router.use('/franchise', franchiseRouter);
 router.use('/', settingsRouter);

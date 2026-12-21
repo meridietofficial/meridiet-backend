@@ -53,6 +53,11 @@ import {
   adminToggleGymOwnerActive,
   adminDeleteGymOwner,
 } from '../controllers/adminGymOwner';
+import {
+  adminListFranchiseEnquiries,
+  adminGetFranchiseEnquiry,
+  adminUpdateFranchiseEnquiryStatus,
+} from '../controllers/franchise';
 
 export const adminRouter = Router();
 
@@ -254,3 +259,8 @@ adminRouter.post  ('/gym-owners/:id/verify',           authenticate, authorize('
 adminRouter.post  ('/gym-owners/:id/recharge',         authenticate, authorize('admin'), adminRechargeGymOwner);
 adminRouter.patch ('/gym-owners/:id/toggle-active',    authenticate, authorize('admin'), adminToggleGymOwnerActive);
 adminRouter.delete('/gym-owners/:id',                  authenticate, authorize('admin'), adminDeleteGymOwner);
+
+// ── Franchise Enquiries ───────────────────────────────────────────────────────
+adminRouter.get  ('/franchise-enquiries',           authenticate, authorize('admin'), adminListFranchiseEnquiries);
+adminRouter.get  ('/franchise-enquiries/:id',       authenticate, authorize('admin'), adminGetFranchiseEnquiry);
+adminRouter.patch('/franchise-enquiries/:id/status',authenticate, authorize('admin'), adminUpdateFranchiseEnquiryStatus);
