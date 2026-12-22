@@ -24,6 +24,7 @@ import { sponsorCohortRouter } from './sponsorCohort';
 import { utilsRouter } from './utils';
 import { gymOwnerRouter } from './gymOwner';
 import { franchiseRouter } from './franchise';
+import { blogRouter } from './blog';
 
 export const router = Router();
 
@@ -51,4 +52,5 @@ router.use('/sponsor-cohort', sponsorCohortRouter);
 router.use('/utils', utilsRouter);
 router.use('/gym-owner', gymOwnerRouter);
 router.use('/franchise', franchiseRouter);
+router.use('/blogs', blogRouter);
 router.use('/', settingsRouter);
