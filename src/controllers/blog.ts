@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express'
-import { query, execute } from '../config/database'
+import { query } from '../config/database'
 import { successResponse, errorResponse } from '../utils/response'
 
 interface BlogRow {
@@ -16,7 +16,7 @@ interface BlogRow {
   sort_order:      number
 }
 
-export async function listBlogs(req: Request, res: Response) {
+export async function listBlogs(_req: Request, res: Response) {
   try {
     const rows = await query<BlogRow>(
       `SELECT slug, title, description, date, author, category, read_time, cover_image_url
@@ -24,10 +24,10 @@ export async function listBlogs(req: Request, res: Response) {
        WHERE is_published = 1
        ORDER BY sort_order ASC, date DESC`
     )
-    return successResponse(res, rows)
+    return successResponse(res, 200, 'Blogs fetched successfully', rows)
   } catch (err) {
     console.error('listBlogs error:', err)
-    return errorResponse(res, 'Failed to fetch blogs', 500)
+    return errorResponse(res, 500, 'Failed to fetch blogs')
   }
 }
 
@@ -41,15 +41,15 @@ export async function getBlogBySlug(req: Request, res: Response) {
        LIMIT 1`,
       [slug]
     )
-    if (!rows.length) return errorResponse(res, 'Blog not found', 404)
+    if (!rows.length) return errorResponse(res, 404, 'Blog not found')
 
     const blog = rows[0]
-    return successResponse(res, {
+    return successResponse(res, 200, 'Blog fetched successfully', {
       ...blog,
       content: typeof blog.content === 'string' ? JSON.parse(blog.content) : blog.content,
     })
   } catch (err) {
     console.error('getBlogBySlug error:', err)
-    return errorResponse(res, 'Failed to fetch blog', 500)
+    return errorResponse(res, 500, 'Failed to fetch blog')
   }
 }
