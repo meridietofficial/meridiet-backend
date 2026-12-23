@@ -31,8 +31,11 @@ export const adminListEnquiries = async (req: Request, res: Response) => {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const [rows, countRows] = await Promise.all([
-      query<CourseEnquiry>(
-        `SELECT * FROM course_enquiries ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+      query<CourseEnquiry & { course_title: string | null }>(
+        `SELECT ce.*, c.title AS course_title
+         FROM course_enquiries ce
+         LEFT JOIN courses c ON ce.course_id = c.id
+         ${where} ORDER BY ce.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
         params,
       ),
       query<{ total: number }>(
@@ -56,8 +59,11 @@ export const adminListEnquiries = async (req: Request, res: Response) => {
 // GET /api/v1/admin/course/enquiries/:id
 export const adminGetEnquiry = async (req: Request, res: Response) => {
   try {
-    const rows = await query<CourseEnquiry>(
-      'SELECT * FROM course_enquiries WHERE id = ? LIMIT 1',
+    const rows = await query<CourseEnquiry & { course_title: string | null }>(
+      `SELECT ce.*, c.title AS course_title
+       FROM course_enquiries ce
+       LEFT JOIN courses c ON ce.course_id = c.id
+       WHERE ce.id = ? LIMIT 1`,
       [req.params.id],
     );
     if (!rows[0]) return errorResponse(res, 404, 'Enquiry not found');
@@ -119,8 +125,11 @@ export const adminListEnrollments = async (req: Request, res: Response) => {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const [rows, countRows] = await Promise.all([
-      query<CourseEnrollment>(
-        `SELECT * FROM course_enrollments ${where} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`,
+      query<CourseEnrollment & { course_title: string | null }>(
+        `SELECT ce.*, c.title AS course_title
+         FROM course_enrollments ce
+         LEFT JOIN courses c ON ce.course_id = c.id
+         ${where} ORDER BY ce.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
         params,
       ),
       query<{ total: number }>(
@@ -144,8 +153,11 @@ export const adminListEnrollments = async (req: Request, res: Response) => {
 // GET /api/v1/admin/course/enrollments/:id
 export const adminGetEnrollment = async (req: Request, res: Response) => {
   try {
-    const rows = await query<CourseEnrollment>(
-      'SELECT * FROM course_enrollments WHERE id = ? LIMIT 1',
+    const rows = await query<CourseEnrollment & { course_title: string | null }>(
+      `SELECT ce.*, c.title AS course_title
+       FROM course_enrollments ce
+       LEFT JOIN courses c ON ce.course_id = c.id
+       WHERE ce.id = ? LIMIT 1`,
       [req.params.id],
     );
     if (!rows[0]) return errorResponse(res, 404, 'Enrollment not found');

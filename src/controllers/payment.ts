@@ -9,6 +9,8 @@ import { successResponse, errorResponse } from '../utils/response';
 import { generateAndDeliverDietPlan } from '../services/dietPlanDelivery';
 import { getOrCreateRazorpayInvoice } from '../services/razorpayInvoice';
 import { sendCapiPurchase } from '../utils/metaCapi';
+import { debitWallet } from '../models/Wallet';
+import { execute } from '../config/database';
 
 // POST /api/v1/payment/create-order
 // Body: { plan: '1_week' | '1_month' | '3_months', diet_form_id: number, coupon_code?: string }
@@ -215,6 +217,110 @@ export const verifyPaymentAndSubmitForm = async (req: Request, res: Response) =>
     });
   } catch (err) {
     console.error('Verify payment error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// POST /api/v1/payment/purchase-with-wallet
+// Body: { plan, diet_form_id, coupon_code? }
+// Deducts from wallet and triggers diet plan generation — no Razorpay needed.
+export const purchaseWithWallet = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const { plan, diet_form_id, coupon_code } = req.body as {
+      plan?: string; diet_form_id?: number; coupon_code?: string;
+    };
+
+    if (!plan)         return errorResponse(res, 400, 'plan is required');
+    if (!diet_form_id) return errorResponse(res, 400, 'diet_form_id is required');
+
+    const selectedPlan = PLANS[plan];
+    if (!selectedPlan) return errorResponse(res, 400, `Invalid plan. Valid options: ${Object.keys(PLANS).join(', ')}`);
+
+    const form = await findDietFormById(diet_form_id);
+    if (!form) return errorResponse(res, 404, 'Diet form not found');
+
+    let couponId: number | null = null;
+    let discountApplied: number | null = null;
+    let finalAmount: number = selectedPlan.amountInr;
+
+    if (coupon_code) {
+      const couponResult = await resolveCoupon(coupon_code, 'diet_plan', selectedPlan.amountInr, plan, userId);
+      if ('error' in couponResult) {
+        return errorResponse(res, 400, couponResult.error);
+      }
+      couponId = couponResult.coupon.id;
+      discountApplied = couponResult.discountApplied;
+      finalAmount = couponResult.finalAmount;
+    }
+
+    // Debit wallet — throws 'Insufficient wallet balance' if balance too low
+    await debitWallet({
+      user_id:      userId,
+      source:       'purchase',
+      amount:       finalAmount,
+      description:  `${selectedPlan.label} Diet Plan (wallet)`,
+      reference_id: null,
+    });
+
+    const monthsTotal    = plan === '3_months' ? 3 : 1;
+    const perMonthAmount = parseFloat((selectedPlan.amountInr / monthsTotal).toFixed(2));
+    const walletRef      = `wallet_${userId}_${Date.now()}`;
+
+    const payment = await createPayment({
+      razorpay_order_id: walletRef,
+      plan,
+      amount:            selectedPlan.amountInr,
+      months_total:      monthsTotal,
+      per_month_amount:  perMonthAmount,
+      currency:          selectedPlan.currency,
+      user_id:           userId,
+      diet_form_id,
+      coupon_id:         couponId,
+      discount_applied:  discountApplied,
+      final_amount:      coupon_code ? finalAmount : null,
+    });
+
+    if (!payment) throw new Error('Failed to create payment record');
+
+    // Mark payment as paid directly (no Razorpay signature for wallet flow)
+    await execute(
+      `UPDATE payments SET status = 'paid', razorpay_payment_id = ?, razorpay_signature = 'wallet', diet_form_id = ? WHERE id = ?`,
+      ['wallet', diet_form_id, payment.id],
+    );
+
+    // Record coupon usage
+    if (couponId && discountApplied != null) {
+      void createCouponUsage({
+        coupon_id: couponId, user_id: userId, applicable_type: 'diet_plan',
+        payment_id: payment.id, appointment_id: null,
+        original_amount: selectedPlan.amountInr, discount_applied: discountApplied, final_amount: finalAmount,
+      }).catch(() => {});
+    }
+
+    // Back-fill form user_id for guest forms
+    if (!form.user_id) {
+      void updateDietForm(form.id, { user_id: userId }).catch(() => {});
+    }
+
+    // Generate plan → PDF → S3 → subscription credit → email
+    const weeksOverride = plan === '3_months' ? 4 : undefined;
+    void generateAndDeliverDietPlan(form.id, userId, weeksOverride).catch((err) => {
+      console.error('[wallet-purchase] delivery pipeline error:', err);
+    });
+
+    return successResponse(res, 201, 'Payment successful. Your diet plan is being generated.', {
+      payment_id:  payment.id,
+      plan,
+      amount:      selectedPlan.amountInr,
+      final_amount: finalAmount,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'Insufficient wallet balance') {
+      return errorResponse(res, 400, 'Insufficient wallet balance for this plan.');
+    }
+    console.error('Purchase with wallet error:', err);
     return errorResponse(res, 500, 'Something went wrong');
   }
 };

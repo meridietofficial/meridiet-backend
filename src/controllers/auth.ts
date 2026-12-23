@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { createUser, findUserByEmail, findUserByPhone, findUserByPhoneNumber, checkPassword, findUserByGoogleId, findDeletedUserByGoogleId, restoreDeletedUser, linkGoogleId, createGoogleUser, setPasswordResetToken, findUserByResetTokenHash, resetUserPassword } from '../models/User';
 import { findDietitianByUserId, findDietitianById, formatDietitianRow } from '../models/Dietitian';
 import { createGymOwner, findGymOwnerByUserId, findGymOwnerById } from '../models/GymOwner';
+import { execute } from '../config/database';
 import { env } from '../config/env';
 import { BRAND } from '../config/brand';
 import { successResponse, errorResponse } from '../utils/response';
@@ -12,6 +13,13 @@ import { saveOtp, getLatestOtp, getRecentOtp, markOtpVerified } from '../models/
 import { sendEmail } from '../services/email';
 import { passwordResetEmail } from '../services/emails/passwordReset';
 import { userWelcomeEmail } from '../services/emails/userWelcome';
+
+const saveDeviceToken = (userId: number, token: string | undefined) => {
+  if (!token || typeof token !== 'string') return;
+  execute(`UPDATE users SET device_tokens = ? WHERE id = ?`, [token.trim(), userId]).catch(
+    (err) => console.error('[auth] Failed to save device token:', err),
+  );
+};
 
 // How long a password-reset link stays valid.
 const RESET_TOKEN_TTL_MINUTES = 60;
@@ -32,7 +40,7 @@ const generateToken = (userId: number, email: string | null, role: string, token
 // gym_name is required when role = 'gym_owner'
 export const register = async (req: Request, res: Response) => {
   try {
-    const { full_name, email, password, phone_code, phone_number, role, gym_name } = req.body;
+    const { full_name, email, password, phone_code, phone_number, role, gym_name, device_token } = req.body;
 
     if (!full_name || !password) {
       return errorResponse(res, 400, 'full_name and password are required');
@@ -72,6 +80,8 @@ export const register = async (req: Request, res: Response) => {
 
     const token = generateToken(user.id, user.email, user.role, user.token_version);
 
+    saveDeviceToken(user.id, device_token);
+
     if (user.email) {
       const { subject, html, text } = userWelcomeEmail(user.full_name);
       void sendEmail({ to: user.email, subject, html, text }).catch((mailErr) => {
@@ -102,7 +112,7 @@ export const register = async (req: Request, res: Response) => {
 // Body: { email_phone, password }  — email_phone can be email or phone number
 export const login = async (req: Request, res: Response) => {
   try {
-    const { email_phone, password, role } = req.body;
+    const { email_phone, password, role, device_token } = req.body;
 
     if (!email_phone || !password) {
       return errorResponse(res, 400, 'email_phone and password are required');
@@ -166,6 +176,8 @@ export const login = async (req: Request, res: Response) => {
 
     const token = generateToken(user.id, user.email, user.role, user.token_version);
 
+    saveDeviceToken(user.id, device_token);
+
     // For dietitians, return the full profile so the client can run its validations.
     let dietitian = null;
     if (dietitianId != null) {
@@ -201,12 +213,13 @@ export const login = async (req: Request, res: Response) => {
 // Case 3 — neither in DB                     → register new user
 export const googleLogin = async (req: Request, res: Response) => {
   try {
-    const { google_id, email, full_name, avatar_url, user_type } = req.body as {
+    const { google_id, email, full_name, avatar_url, user_type, device_token } = req.body as {
       google_id?: string;
       email?: string;
       full_name?: string;
       avatar_url?: string;
       user_type?: string;
+      device_token?: string;
     };
 
     if (!google_id) return errorResponse(res, 400, 'google_id is required');
@@ -262,6 +275,8 @@ export const googleLogin = async (req: Request, res: Response) => {
     }
 
     const token = generateToken(user.id, user.email, user.role, user.token_version);
+
+    saveDeviceToken(user.id, device_token);
 
     const message =
       action === 'registered' ? 'Google registration successful' :

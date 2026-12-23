@@ -1,5 +1,7 @@
 import type { Request, Response } from 'express';
-import { findUserById, findUserByEmail, updateUser, checkPassword, updateUserPassword } from '../models/User';
+import { findUserById, findUserByEmail, updateUser, checkPassword, updateUserPassword, softDeleteUser } from '../models/User';
+import { getUserNotifications, markNotificationRead, markAllNotificationsRead, getUnreadCount } from '../models/Notification';
+import { execute } from '../config/database';
 import { successResponse, errorResponse } from '../utils/response';
 
 // GET /api/v1/user/profile
@@ -114,13 +116,125 @@ export const changeUserPassword = async (req: Request, res: Response) => {
     }
 
     const isMatch = await checkPassword(current_password, user.password);
-    if (!isMatch) return errorResponse(res, 401, 'Current password is incorrect');
+    if (!isMatch) return errorResponse(res, 400, 'Current password is incorrect');
 
     await updateUserPassword(userId, new_password);
 
     return successResponse(res, 200, 'Password changed successfully');
   } catch (err) {
     console.error('Change user password error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// DELETE /api/v1/user/account
+// Body: { password } — required to confirm identity before deletion
+export const deleteUserAccount = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const { password } = req.body as { password?: string };
+
+    if (!password) {
+      return errorResponse(res, 400, 'password is required to confirm account deletion');
+    }
+
+    const user = await findUserById(userId);
+    if (!user) return errorResponse(res, 404, 'User not found');
+
+    if (user.password) {
+      const isValid = await checkPassword(password, user.password);
+      if (!isValid) return errorResponse(res, 400, 'Incorrect password');
+    }
+
+    await softDeleteUser(userId);
+    return successResponse(res, 200, 'Account deleted successfully');
+  } catch (err) {
+    console.error('Delete user account error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// POST /api/v1/user/device-token
+// Body: { token } — saves Expo push token against the user row
+export const registerDeviceToken = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const { token } = req.body as { token?: string };
+
+    if (!token || typeof token !== 'string') {
+      return errorResponse(res, 400, 'token is required');
+    }
+
+    await execute(
+      `UPDATE users SET device_tokens = ? WHERE id = ?`,
+      [token.trim(), userId],
+    );
+
+    return successResponse(res, 200, 'Device token registered');
+  } catch (err) {
+    console.error('Register device token error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// GET /api/v1/user/notifications?page=1
+export const getNotifications = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const page   = Math.max(1, Number(req.query.page) || 1);
+    const limit  = 20;
+
+    const { notifications, total } = await getUserNotifications(userId, page, limit);
+
+    return successResponse(res, 200, 'Notifications fetched', {
+      notifications,
+      total,
+      page,
+      limit,
+      total_pages: Math.ceil(total / limit),
+    });
+  } catch (err) {
+    console.error('Get notifications error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// GET /api/v1/user/notifications/unread-count
+export const getNotificationUnreadCount = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const count  = await getUnreadCount(userId);
+    return successResponse(res, 200, 'Unread count fetched', { count });
+  } catch (err) {
+    console.error('Get unread count error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// PATCH /api/v1/user/notifications/:id/read
+export const markOneNotificationRead = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const id     = Number(req.params.id);
+
+    if (!id) return errorResponse(res, 400, 'Invalid notification id');
+
+    await markNotificationRead(id, userId);
+    return successResponse(res, 200, 'Notification marked as read');
+  } catch (err) {
+    console.error('Mark notification read error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// PATCH /api/v1/user/notifications/read-all
+export const markAllNotificationsAsRead = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    await markAllNotificationsRead(userId);
+    return successResponse(res, 200, 'All notifications marked as read');
+  } catch (err) {
+    console.error('Mark all notifications read error:', err);
     return errorResponse(res, 500, 'Something went wrong');
   }
 };

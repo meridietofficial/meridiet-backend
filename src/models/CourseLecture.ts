@@ -3,6 +3,7 @@ import { query, execute } from '../config/database';
 export interface CourseLecture {
   id: number;
   course_id: number;
+  section_id: number | null;
   title: string;
   video_id: string;
   ppt_url: string | null;
@@ -16,6 +17,7 @@ export interface CourseLecture {
 
 export interface CreateLectureData {
   course_id: number;
+  section_id?: number | null;
   title: string;
   video_id: string;
   ppt_url?: string | null;
@@ -26,6 +28,7 @@ export interface CreateLectureData {
 }
 
 export interface UpdateLectureData {
+  section_id?: number | null;
   title?: string;
   video_id?: string;
   ppt_url?: string | null;
@@ -48,10 +51,11 @@ export const getLectureById = async (id: number): Promise<CourseLecture | null> 
 
 export const createLecture = async (data: CreateLectureData): Promise<CourseLecture | null> => {
   const result = await execute(
-    `INSERT INTO course_lectures (course_id, title, video_id, ppt_url, short_description, duration_minutes, sort_order, is_active)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO course_lectures (course_id, section_id, title, video_id, ppt_url, short_description, duration_minutes, sort_order, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       data.course_id,
+      data.section_id ?? null,
       data.title,
       data.video_id,
       data.ppt_url ?? null,
@@ -68,6 +72,7 @@ export const updateLecture = async (id: number, data: UpdateLectureData): Promis
   const fields: string[] = [];
   const values: unknown[] = [];
 
+  if (data.section_id !== undefined)        { fields.push('section_id = ?');        values.push(data.section_id); }
   if (data.title !== undefined)             { fields.push('title = ?');             values.push(data.title); }
   if (data.video_id !== undefined)          { fields.push('video_id = ?');          values.push(data.video_id); }
   if (data.ppt_url !== undefined)           { fields.push('ppt_url = ?');           values.push(data.ppt_url); }

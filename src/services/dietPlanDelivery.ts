@@ -20,6 +20,7 @@ import { dietPlanReadyEmail } from './emails/dietPlanReady';
 import { sendDietPlanWhatsApp } from './whatsapp';
 import { buildGstInvoiceHtml } from './gstInvoiceHtml';
 import { generateGstInvoicePdf } from './generateGstInvoicePdf';
+import { notify } from './pushNotification';
 
 // ── Shared helpers (duplicated from controller to keep service self-contained) ──
 
@@ -2024,6 +2025,16 @@ export const generateAndDeliverDietPlan = async (
       if (sentEmail || sentWhatsApp) {
         await markDietPlanSent(plan.id);
         console.log(`[delivery] Plan ${plan.id} delivered and marked sent (email=${sentEmail}, whatsapp=${sentWhatsApp})`);
+
+        if (userId) {
+          void notify({
+            userId,
+            title: 'Your Diet Plan is Ready!',
+            body:  'Your personalised diet plan has been generated and sent to your email. Tap to view.',
+            type:  'diet_plan',
+            data:  { plan_id: plan.id },
+          });
+        }
       } else {
         console.warn(`[delivery] Plan ${plan.id} generated but delivery failed — not marked as sent`);
       }

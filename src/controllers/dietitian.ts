@@ -298,7 +298,7 @@ export const changeDietitianPassword = async (req: Request, res: Response) => {
     if (!user) return errorResponse(res, 404, 'User not found');
 
     const isValid = await checkPassword(current_password, user.password);
-    if (!isValid) return errorResponse(res, 401, 'Current password is incorrect');
+    if (!isValid) return errorResponse(res, 400, 'Current password is incorrect');
 
     if (current_password === new_password) {
       return errorResponse(res, 400, 'New password must be different from current password');
@@ -425,7 +425,7 @@ export const deleteMyAccount = async (req: Request, res: Response) => {
     if (!user) return errorResponse(res, 404, 'User not found');
 
     const isValid = await checkPassword(password, user.password);
-    if (!isValid) return errorResponse(res, 401, 'Incorrect password');
+    if (!isValid) return errorResponse(res, 400, 'Incorrect password');
 
     const dietitian = await findDietitianByUserId(userId);
     if (!dietitian) return errorResponse(res, 404, 'Dietitian profile not found');

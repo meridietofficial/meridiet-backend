@@ -18,6 +18,7 @@ export interface User {
   reset_token_expires_at: Date | null;
   password_changed_at: Date | null;
   token_version: number;
+  device_tokens: string | null;
   created_at: Date;
   updated_at: Date;
 }

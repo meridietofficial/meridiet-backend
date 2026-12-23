@@ -6,6 +6,7 @@ import {
   failAppointmentPayment,
   createTestAppointmentOrder,
   verifyTestAppointmentPayment,
+  bookAppointmentWithWallet,
   getMyAppointments,
   getDietitianAppointments,
   getDietitianSessions,
@@ -57,6 +58,9 @@ appointmentRouter.post('/failed', optionalAuth, failAppointmentPayment);
 appointmentRouter.post('/test-create-order', optionalAuth, createTestAppointmentOrder);
 appointmentRouter.post('/test-verify', optionalAuth, verifyTestAppointmentPayment);
 appointmentRouter.post('/test-failed', optionalAuth, failAppointmentPayment);
+
+// Wallet payment — must be logged in
+appointmentRouter.post('/book-with-wallet', authenticate, bookAppointmentWithWallet);
 
 // User — must be logged in
 appointmentRouter.get('/my', authenticate, getMyAppointments);

@@ -77,6 +77,9 @@ import {
 import { generateMeetingToken, verifyMeetingToken, userUid, dietitianUid } from '../utils/meetingToken';
 import { sendAppointmentGstInvoiceEmail } from '../services/sendAppointmentGstInvoiceEmail';
 import { sendCapiPurchase } from '../utils/metaCapi';
+import { debitWallet } from '../models/Wallet';
+import { execute } from '../config/database';
+import { notify } from '../services/pushNotification';
 
 // GET /api/v1/appointments/slots/:dietitianId?days=14
 export const getAvailableSlots = async (req: Request, res: Response) => {
@@ -492,6 +495,15 @@ async function verifyAppointmentPaymentImpl(req: Request, res: Response, rzpKeyS
             appointment.slot,
           ).catch((e) => console.error('[appointment] Dietitian WhatsApp failed:', e));
         }
+        if (appointment.user_id) {
+          await notify({
+            userId: appointment.user_id,
+            title:  'Appointment Confirmed!',
+            body:   `Your appointment with ${dietitianName} on ${appointment.appointment_date} at ${appointment.slot} is confirmed.`,
+            type:   'appointment',
+            data:   { appointment_id: appointment.id },
+          });
+        }
       } catch (e) {
         console.error('[appointment] Post-payment notification error:', e);
       }
@@ -678,6 +690,16 @@ export const updateAppointmentStatusHandler = async (req: Request, res: Response
               appointment.appointment_date,
               appointment.slot,
             ).catch((e) => console.error('[completed] User WhatsApp failed:', e));
+          }
+
+          if (appointment.user_id) {
+            await notify({
+              userId: appointment.user_id,
+              title:  'Appointment Completed',
+              body:   `Your session with ${dietitianName} is complete. Tap to rate your experience.`,
+              type:   'appointment',
+              data:   { appointment_id: appointment.id },
+            });
           }
         } catch (e) {
           console.error('[completed] Notification error:', e);
@@ -1535,6 +1557,15 @@ export const rescheduleAppointmentHandler = async (req: Request, res: Response) 
             slot,
           ).catch((e) => console.error('[reschedule] Dietitian WhatsApp failed:', e));
         }
+        if (appointment.user_id) {
+          await notify({
+            userId: appointment.user_id,
+            title:  'Appointment Rescheduled',
+            body:   `Your appointment has been moved to ${appointment_date} at ${slot}.`,
+            type:   'appointment',
+            data:   { appointment_id: id },
+          });
+        }
       } catch (e) {
         console.error('[reschedule] Post-reschedule notification error:', e);
       }
@@ -2195,5 +2226,183 @@ export const removeDietPlanFile = async (req: Request, res: Response) => {
   } catch (err) {
     console.error('Remove diet plan file error:', err);
     return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// POST /api/v1/appointments/book-with-wallet
+// Books an appointment and deducts the fee from the user's wallet. No Razorpay needed.
+export const bookAppointmentWithWallet = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const {
+      dietitian_id, appointment_date, slot, name, email, phone,
+      duration, session_type, notes, coupon_code,
+    } = req.body as {
+      dietitian_id?: number; appointment_date?: string; slot?: string;
+      name?: string; email?: string; phone?: string;
+      duration?: number; session_type?: 'video_call' | 'in_person';
+      notes?: string; coupon_code?: string;
+    };
+
+    if (!dietitian_id)      return errorResponse(res, 400, 'dietitian_id is required');
+    if (!appointment_date)  return errorResponse(res, 400, 'appointment_date is required');
+    if (!slot)              return errorResponse(res, 400, 'slot is required');
+    if (!name)              return errorResponse(res, 400, 'name is required');
+    if (!/^\d{2}:\d{2}$/.test(slot)) return errorResponse(res, 400, 'slot must be in HH:MM format');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(appointment_date)) return errorResponse(res, 400, 'appointment_date must be YYYY-MM-DD');
+
+    const [yr, mo, dy] = appointment_date.split('-').map(Number);
+    const reqDate = new Date(yr, mo - 1, dy);
+    const today   = new Date(); today.setHours(0, 0, 0, 0);
+    if (reqDate < today) return errorResponse(res, 400, 'appointment_date cannot be in the past');
+
+    const dietitian = await findDietitianById(dietitian_id);
+    if (!dietitian) return errorResponse(res, 404, 'Dietitian not found');
+
+    if (session_type === 'in_person' && !dietitian.clinic_address) {
+      return errorResponse(res, 400, 'This dietitian does not offer in-clinic appointments');
+    }
+
+    const schedule: Record<string, string[]> | null =
+      typeof dietitian.availability === 'string'
+        ? JSON.parse(dietitian.availability)
+        : (dietitian.availability ?? null);
+    if (!schedule) return errorResponse(res, 400, 'Dietitian has no availability configured');
+
+    const dayIndex = reqDate.getDay();
+    const dayName  = DAY_NAMES[dayIndex];
+    const scheduledSlots = Object.entries(schedule).find(
+      ([key]) => DAY_INDEX[key.trim().toLowerCase()] === dayIndex,
+    )?.[1];
+    if (!scheduledSlots || scheduledSlots.length === 0)
+      return errorResponse(res, 400, `Dietitian is not available on ${dayName}`);
+    if (!isSlotWithinSchedule(slot, scheduledSlots))
+      return errorResponse(res, 400, `Slot "${slot}" is outside the dietitian's hours on ${dayName}`);
+
+    const includeOfflineCheck = Boolean(dietitian.sync_offline_slots);
+    const taken = await isSlotTaken(dietitian_id, appointment_date, slot, undefined, includeOfflineCheck);
+    if (taken) return errorResponse(res, 409, 'This slot is already booked. Please choose another.');
+
+    const fee = Number(dietitian.appointment_fee ?? 0);
+    if (Math.round(fee * 100) < 100) return errorResponse(res, 400, 'This dietitian has not set a valid appointment fee');
+    const currency = (dietitian.appointment_currency as string) || 'INR';
+
+    let couponId: number | null = null;
+    let discountApplied: number | null = null;
+    let finalAmount: number = fee;
+
+    if (coupon_code) {
+      const couponResult = await resolveCoupon(coupon_code, 'appointment', fee, null, userId);
+      if ('error' in couponResult) {
+        return errorResponse(res, 400, couponResult.error);
+      }
+      couponId = couponResult.coupon.id;
+      discountApplied = couponResult.discountApplied;
+      finalAmount = couponResult.finalAmount;
+    }
+
+    // Debit wallet — throws 'Insufficient wallet balance' if balance is too low
+    await debitWallet({
+      user_id:      userId,
+      source:       'purchase',
+      amount:       finalAmount,
+      description:  `Appointment with ${dietitian.full_name ?? 'dietitian'}`,
+      reference_id: null,
+    });
+
+    // Create appointment and immediately mark as confirmed + paid
+    const appointment = await createAppointment({
+      dietitian_id, user_id: userId, name,
+      email: email ?? null, phone: phone ?? null,
+      appointment_date, slot,
+      duration:     duration ?? 30,
+      session_type: session_type ?? 'video_call',
+      fee, currency,
+      order_id:         null,
+      payment_method:   'wallet' as any,
+      coupon_id:        couponId,
+      discount_applied: discountApplied,
+      final_amount:     coupon_code ? finalAmount : null,
+      notes:            notes ?? null,
+    });
+
+    if (!appointment) {
+      // Appointment creation failed — refund wallet
+      await debitWallet({ user_id: userId, source: 'admin_credit' as any, amount: -finalAmount, description: 'Refund: appointment slot unavailable', reference_id: null }).catch(() => {});
+      return errorResponse(res, 500, 'Failed to reserve appointment slot');
+    }
+
+    await execute(
+      'UPDATE appointments SET status = ?, payment_status = ? WHERE id = ?',
+      ['confirmed', 'paid', appointment.id],
+    );
+
+    // Record coupon usage
+    if (couponId && discountApplied != null && finalAmount != null) {
+      void createCouponUsage({
+        coupon_id: couponId, user_id: userId, applicable_type: 'appointment',
+        payment_id: null, appointment_id: appointment.id,
+        original_amount: fee, discount_applied: discountApplied, final_amount: finalAmount,
+      }).catch(() => {});
+    }
+
+    // Fire post-booking notifications in background
+    setImmediate(async () => {
+      try {
+        const isVideoCall = (session_type ?? 'video_call') === 'video_call';
+        const baseUrl = env.APP_BASE_URL ?? 'http://localhost:3000';
+        const userJoinUrl = isVideoCall
+          ? `${baseUrl}/meet/${appointment.id}?t=${generateMeetingToken(appointment.id, userUid(appointment.id))}`
+          : undefined;
+        if (email) {
+          const userMail = appointmentConfirmationEmail({
+            userName:        name,
+            dietitianName:   dietitian.full_name ?? 'Your Dietitian',
+            appointmentDate: appointment_date,
+            slot,
+            sessionType:     session_type ?? 'video_call',
+            fee:             Number(dietitian.appointment_fee ?? 0),
+            currency:        (dietitian.appointment_currency as string) || 'INR',
+            joinUrl:         isVideoCall ? userJoinUrl : undefined,
+          });
+          await sendEmail({ to: email, subject: userMail.subject, html: userMail.html, text: userMail.text }).catch(() => {});
+        }
+        if (phone) {
+          await sendAppointmentBookedWhatsApp(phone, name, appointment_date, slot, isVideoCall ? userJoinUrl : undefined).catch(() => {});
+        }
+        void sendAppointmentGstInvoiceEmail(appointment.id).catch(() => {});
+
+        const dietitianName = dietitian.full_name ?? 'Your Dietitian';
+        await notify({
+          userId: userId,
+          title:  'Appointment Confirmed!',
+          body:   `Your appointment with ${dietitianName} on ${appointment_date} at ${slot} is confirmed.`,
+          type:   'appointment',
+          data:   { appointment_id: appointment.id },
+        });
+      } catch (e) {
+        console.error('[wallet-booking] notification error:', e);
+      }
+    });
+
+    return successResponse(res, 201, 'Appointment booked successfully', {
+      appointment_id:   appointment.id,
+      status:           'confirmed',
+      payment_status:   'paid',
+      payment_method:   'wallet',
+      appointment_date,
+      slot,
+      amount_charged:   finalAmount,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'Insufficient wallet balance') {
+      return errorResponse(res, 400, 'Insufficient wallet balance to book this appointment.');
+    }
+    if ((err as { code?: string }).code === 'ER_DUP_ENTRY') {
+      return errorResponse(res, 409, 'This slot is already booked. Please choose another.');
+    }
+    console.error('Book with wallet error:', err);
+    return errorResponse(res, 500, 'Failed to book appointment');
   }
 };

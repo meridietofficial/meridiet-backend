@@ -28,6 +28,7 @@ import { appointmentNewBookingEmail } from '../services/emails/appointmentNewBoo
 import { sendAppointmentBookedWhatsApp, sendDietitianNewBookingWhatsApp } from '../services/whatsapp';
 import { generateMeetingToken, userUid } from '../utils/meetingToken';
 import { sendAppointmentGstInvoiceEmail } from '../services/sendAppointmentGstInvoiceEmail';
+import { notify } from '../services/pushNotification';
 import { env } from '../config/env';
 
 export const webhookRouter = Router();
@@ -188,6 +189,16 @@ webhookRouter.post('/razorpay', async (req: Request, res: Response) => {
             await sendDietitianNewBookingWhatsApp(
               dietitianPhone!, dietitianName, appointment.name, appointment.appointment_date, appointment.slot,
             ).catch((e) => console.error('[webhook] appointment dietitian WhatsApp failed:', e));
+          }
+
+          if (appointment.user_id) {
+            await notify({
+              userId: appointment.user_id,
+              title:  'Appointment Confirmed!',
+              body:   `Your appointment with ${dietitianName} on ${appointment.appointment_date} at ${appointment.slot} is confirmed.`,
+              type:   'appointment',
+              data:   { appointment_id: appointment.id },
+            });
           }
         } catch (e) {
           console.error('[webhook] appointment post-payment notification error:', e);

@@ -5,7 +5,8 @@ import { listDietPlansForAdmin, getDietPlanForAdmin, editDietPlan, sendDietPlanT
 import { adminCreateCoupon, adminListCoupons, adminGetCoupon, adminUpdateCoupon, adminDeactivateCoupon, adminGetCouponUsages, adminGetAllCouponUsages } from '../controllers/coupon';
 import { adminListEnquiries, adminGetEnquiry, adminUpdateEnquiryStatus, adminListEnrollments, adminGetEnrollment, adminCourseStats } from '../controllers/adminCourse';
 import { adminListCourses, adminGetCourse, adminCreateCourse, adminUpdateCourse, adminDeleteCourse, adminToggleCourse } from '../controllers/adminCourses';
-import { adminListLectures, adminCreateLecture, adminUpdateLecture, adminDeleteLecture, adminToggleLecture } from '../controllers/adminCourseLectures';
+import { adminListLectures, adminCreateLecture, adminUpdateLecture, adminDeleteLecture, adminToggleLecture, adminCreateLectureInSection, adminUpdateLectureInSection, adminDeleteLectureInSection, adminToggleLectureInSection } from '../controllers/adminCourseLectures';
+import { adminGetCourseContent, adminListSections, adminCreateSection, adminUpdateSection, adminDeleteSection, adminToggleSection } from '../controllers/adminCourseSections';
 import multer from 'multer';
 const lectureUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 import {
@@ -245,12 +246,26 @@ adminRouter.patch ('/courses/:id',       authenticate, authorize('admin'), admin
 adminRouter.delete('/courses/:id',       authenticate, authorize('admin'), adminDeleteCourse);
 adminRouter.patch ('/courses/:id/toggle',authenticate, authorize('admin'), adminToggleCourse);
 
-// Course Lectures
+// Course Lectures (legacy flat routes — kept for backward compat)
 adminRouter.get   ('/courses/:courseId/lectures',            authenticate, authorize('admin'), adminListLectures);
 adminRouter.post  ('/courses/:courseId/lectures',            authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminCreateLecture);
 adminRouter.patch ('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminUpdateLecture);
 adminRouter.delete('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), adminDeleteLecture);
 adminRouter.patch ('/courses/:courseId/lectures/:id/toggle', authenticate, authorize('admin'), adminToggleLecture);
+
+// Course Sections
+adminRouter.get   ('/courses/:courseId/content',                           authenticate, authorize('admin'), adminGetCourseContent);
+adminRouter.get   ('/courses/:courseId/sections',                          authenticate, authorize('admin'), adminListSections);
+adminRouter.post  ('/courses/:courseId/sections',                          authenticate, authorize('admin'), adminCreateSection);
+adminRouter.patch ('/courses/:courseId/sections/:sectionId',               authenticate, authorize('admin'), adminUpdateSection);
+adminRouter.delete('/courses/:courseId/sections/:sectionId',               authenticate, authorize('admin'), adminDeleteSection);
+adminRouter.patch ('/courses/:courseId/sections/:sectionId/toggle',        authenticate, authorize('admin'), adminToggleSection);
+
+// Course Lectures (section-based)
+adminRouter.post  ('/courses/:courseId/sections/:sectionId/lectures',             authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminCreateLectureInSection);
+adminRouter.patch ('/courses/:courseId/sections/:sectionId/lectures/:id',         authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminUpdateLectureInSection);
+adminRouter.delete('/courses/:courseId/sections/:sectionId/lectures/:id',         authenticate, authorize('admin'), adminDeleteLectureInSection);
+adminRouter.patch ('/courses/:courseId/sections/:sectionId/lectures/:id/toggle',  authenticate, authorize('admin'), adminToggleLectureInSection);
 
 // ── Gym Owner management ──────────────────────────────────────────────────────
 adminRouter.get   ('/gym-owners',                      authenticate, authorize('admin'), adminListGymOwners);
