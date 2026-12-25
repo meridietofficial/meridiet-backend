@@ -14,17 +14,25 @@ import {
 } from '../models/CourseLecture';
 import { uploadBufferToS3 } from '../services/uploadToS3';
 
-const PPT_ALLOWED = new Set([
+const PPT_ALLOWED_MIME = new Set([
   'application/pdf',
   'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  // Some OS/browsers report PPTX as zip or binary — extension is authoritative
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/octet-stream',
+  'application/mspowerpoint',
+  'application/x-mspowerpoint',
 ]);
+const PPT_ALLOWED_EXT = new Set(['pdf', 'ppt', 'pptx']);
 
 async function resolvePptUrl(req: Request): Promise<string | null | undefined> {
   if (req.file) {
-    if (!PPT_ALLOWED.has(req.file.mimetype)) return undefined; // signal: bad type
-    const ext = req.file.originalname.split('.').pop()?.toLowerCase() || 'pdf';
-    const key = `course-ppts/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+    const ext = req.file.originalname.split('.').pop()?.toLowerCase() ?? '';
+    if (!PPT_ALLOWED_EXT.has(ext)) return undefined; // signal: bad extension
+    if (!PPT_ALLOWED_MIME.has(req.file.mimetype) && !PPT_ALLOWED_EXT.has(ext)) return undefined;
+    const key = `course-ppts/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext || 'pdf'}`;
     return uploadBufferToS3(req.file.buffer, key, req.file.mimetype);
   }
   return null; // no file — caller decides whether to use body.ppt_url

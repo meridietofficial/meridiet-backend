@@ -1057,6 +1057,52 @@ export const getDashboardRecentGymRegistrations = async (req: Request, res: Resp
   }
 };
 
+// ── 8b. Dashboard Recent Course Enrollments ───────────────────────────────────
+
+// GET /api/v1/admin/dashboard-recent-course-enrollments?limit=5&from=YYYY-MM-DD&to=YYYY-MM-DD
+export const getDashboardRecentCourseEnrollments = async (req: Request, res: Response) => {
+  try {
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 5));
+    const from  = req.query.from as string | undefined;
+    const to    = req.query.to   as string | undefined;
+
+    const conditions: string[] = ["ce.payment_status != 'failed'"];
+    const params: unknown[] = [];
+
+    if (from) { conditions.push('ce.created_at >= ?'); params.push(from + ' 00:00:00'); }
+    if (to)   { conditions.push('ce.created_at <= ?'); params.push(to   + ' 23:59:59'); }
+
+    const rows = await query<{
+      id: number;
+      name: string | null;
+      phone: string | null;
+      email: string | null;
+      course_title: string | null;
+      payment_plan: string;
+      amount_paid: number | null;
+      course_fee: number;
+      payment_status: string;
+      created_at: string;
+    }>(
+      `SELECT ce.id, ce.name, ce.phone, ce.email,
+              c.title AS course_title,
+              ce.payment_plan, ce.amount_paid, ce.course_fee, ce.payment_status,
+              DATE_FORMAT(ce.created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+       FROM course_enrollments ce
+       LEFT JOIN courses c ON ce.course_id = c.id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY ce.created_at DESC
+       LIMIT ${limit}`,
+      params,
+    );
+
+    return successResponse(res, 200, 'Recent course enrollments fetched successfully', { enrollments: rows });
+  } catch (err) {
+    console.error('Dashboard recent course enrollments error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
 // ── 9. Dashboard Export (per-day breakdown by revenue category) ───────────────
 
 // GET /api/v1/admin/dashboard-export?from=YYYY-MM-DD&to=YYYY-MM-DD

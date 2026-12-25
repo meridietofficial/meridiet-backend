@@ -1,8 +1,10 @@
 import crypto from 'crypto';
 import type { Request, Response } from 'express';
+import { query } from '../config/database';
 import { createCourseEnquiry } from '../models/CourseEnquiry';
 import { createCourseEnrollment, getCourseEnrollmentById, updateCourseEnrollmentPayment } from '../models/CourseEnrollment';
 import { getAllCourses, getCourseBySlug, getCourseById } from '../models/Course';
+import { findUserById } from '../models/User';
 import { getCourseFee } from '../models/Setting';
 import { saveOtp, getLatestOtp, markOtpVerified } from '../models/PhoneOtp';
 import { generateOtp, sendOtp, verifyOtp } from '../services/otp';
@@ -249,6 +251,79 @@ export const submitCourseEnrollment = async (req: Request, res: Response) => {
     });
   } catch (err) {
     console.error('Course enrollment error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// POST /api/v1/course/enroll-auth  (authenticated — no OTP needed)
+// Body: { course_id?, payment_plan? }
+export const enrollAuthenticatedUser = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const user   = await findUserById(userId);
+    if (!user) return errorResponse(res, 401, 'User not found');
+
+    const name  = user.full_name  ?? '';
+    const email = user.email      ?? '';
+    const phone = user.phone_number ?? '';
+
+    if (!name.trim())  return errorResponse(res, 400, 'Your account is missing a name. Please update your profile.');
+    if (!email.trim()) return errorResponse(res, 400, 'Your account is missing an email. Please update your profile.');
+    if (!phone.trim()) return errorResponse(res, 400, 'Your account is missing a phone number. Please update your profile.');
+
+    const { course_id, payment_plan } = req.body as { course_id?: number; payment_plan?: string };
+    if (payment_plan && !['full', 'emi'].includes(payment_plan)) {
+      return errorResponse(res, 400, 'payment_plan must be "full" or "emi"');
+    }
+
+    let resolvedCourseId: number | null = null;
+    let courseFee: number;
+    let emiEnabled = false;
+
+    if (course_id) {
+      const course = await getCourseById(Number(course_id));
+      if (course && course.is_active) {
+        resolvedCourseId = course.id;
+        courseFee        = course.fee;
+        emiEnabled       = !!course.emi_enabled;
+      } else {
+        courseFee = await getCourseFee();
+      }
+    } else {
+      courseFee = await getCourseFee();
+    }
+
+    if (payment_plan === 'emi' && !emiEnabled && resolvedCourseId) {
+      return errorResponse(res, 400, 'EMI is not available for this course');
+    }
+
+    const saved = await createCourseEnrollment({
+      course_id:    resolvedCourseId,
+      name:         name.trim(),
+      email:        email.trim().toLowerCase(),
+      phone:        phone.trim(),
+      payment_plan: (payment_plan as 'full' | 'emi') ?? 'full',
+      course_fee:   courseFee,
+    });
+    if (!saved) return errorResponse(res, 500, 'Failed to save enrollment');
+
+    const userMail  = courseEnrollmentUserEmail(saved.name, { email: saved.email, phone: saved.phone, enrollmentId: saved.id });
+    const adminMail = courseEnrollmentAdminEmail({ id: saved.id, name: saved.name, email: saved.email, phone: saved.phone });
+    Promise.all([
+      sendEmail({ to: saved.email,     subject: userMail.subject,  html: userMail.html,  text: userMail.text }),
+      sendEmail({ to: env.ADMIN_EMAIL, subject: adminMail.subject, html: adminMail.html, text: adminMail.text }),
+    ]).catch((err) => console.error('Course enrollment email error:', err));
+
+    return successResponse(res, 201, 'Enrollment registered successfully', {
+      id:           saved.id,
+      name:         saved.name,
+      email:        saved.email,
+      payment_plan: saved.payment_plan,
+      course_fee:   courseFee,
+      created_at:   saved.created_at,
+    });
+  } catch (err) {
+    console.error('Authenticated enrollment error:', err);
     return errorResponse(res, 500, 'Something went wrong');
   }
 };
@@ -508,6 +583,50 @@ export const coursePaymentFailed = async (req: Request, res: Response) => {
     return successResponse(res, 200, 'Payment failure recorded');
   } catch (err) {
     console.error('Course payment failed error:', err);
+    return errorResponse(res, 500, 'Something went wrong');
+  }
+};
+
+// GET /api/v1/course/my-enrollments  (authenticated)
+// Returns all paid/partial enrollments for the logged-in user, matched by phone number.
+export const getMyEnrollments = async (req: Request, res: Response) => {
+  try {
+    const userId = Number(req.user?.sub);
+    const user   = await findUserById(userId);
+    if (!user || !user.phone_number) {
+      return successResponse(res, 200, 'No enrollments found', []);
+    }
+
+    const rows = await query<{
+      id: number;
+      course_id: number | null;
+      course_title: string | null;
+      course_type: string | null;
+      course_duration: string | null;
+      course_slug: string | null;
+      payment_plan: string;
+      emi_installments_paid: number;
+      amount_paid: number | null;
+      course_fee: number;
+      payment_status: string;
+      razorpay_payment_id: string | null;
+      created_at: Date;
+    }>(
+      `SELECT ce.id, ce.course_id, c.title AS course_title, c.type AS course_type,
+              c.duration AS course_duration, c.slug AS course_slug,
+              ce.payment_plan, ce.emi_installments_paid, ce.amount_paid,
+              ce.course_fee, ce.payment_status, ce.razorpay_payment_id, ce.created_at
+       FROM course_enrollments ce
+       LEFT JOIN courses c ON ce.course_id = c.id
+       WHERE ce.phone = ?
+         AND ce.payment_status IN ('paid', 'emi_partial')
+       ORDER BY ce.created_at DESC`,
+      [user.phone_number],
+    );
+
+    return successResponse(res, 200, 'Enrollments fetched', rows);
+  } catch (err) {
+    console.error('Get my enrollments error:', err);
     return errorResponse(res, 500, 'Something went wrong');
   }
 };

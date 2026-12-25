@@ -1,14 +1,22 @@
 import { Router } from 'express';
 import { authenticate, authorize } from '../middlewares/authenticate';
-import { adminLogin, refreshAdminToken, getAdminProfile, changeAdminPassword, getDietitianList, getDietitianRequests, getDietitianDetails, toggleBlockDietitian, deleteDietitian, verifyDietitianHandler, getUserList, getUserDetails, toggleBlockUser, deleteUser, getDashboardStats, getDashboardRevenue, getDashboardUserGrowth, getDashboardConsultations, getDashboardAppointmentStats, getDashboardRecentAppointments, getDashboardRecentRegistrations, getDashboardRecentGymRegistrations, getSystemOverview, adminRegisterDietitian, getDashboardExport } from '../controllers/admin';
+import { adminLogin, refreshAdminToken, getAdminProfile, changeAdminPassword, getDietitianList, getDietitianRequests, getDietitianDetails, toggleBlockDietitian, deleteDietitian, verifyDietitianHandler, getUserList, getUserDetails, toggleBlockUser, deleteUser, getDashboardStats, getDashboardRevenue, getDashboardUserGrowth, getDashboardConsultations, getDashboardAppointmentStats, getDashboardRecentAppointments, getDashboardRecentRegistrations, getDashboardRecentGymRegistrations, getDashboardRecentCourseEnrollments, getSystemOverview, adminRegisterDietitian, getDashboardExport } from '../controllers/admin';
 import { listDietPlansForAdmin, getDietPlanForAdmin, editDietPlan, sendDietPlanToUser, retryDietPlanGeneration, listManualDietPlansForAdmin, getManualDietPlanForAdmin, getDietFormRequests, getPaidDietCharts, getDietChartDetails, previewDietPlan } from '../controllers/adminDietPlan';
 import { adminCreateCoupon, adminListCoupons, adminGetCoupon, adminUpdateCoupon, adminDeactivateCoupon, adminGetCouponUsages, adminGetAllCouponUsages } from '../controllers/coupon';
 import { adminListEnquiries, adminGetEnquiry, adminUpdateEnquiryStatus, adminListEnrollments, adminGetEnrollment, adminCourseStats } from '../controllers/adminCourse';
 import { adminListCourses, adminGetCourse, adminCreateCourse, adminUpdateCourse, adminDeleteCourse, adminToggleCourse } from '../controllers/adminCourses';
 import { adminListLectures, adminCreateLecture, adminUpdateLecture, adminDeleteLecture, adminToggleLecture, adminCreateLectureInSection, adminUpdateLectureInSection, adminDeleteLectureInSection, adminToggleLectureInSection } from '../controllers/adminCourseLectures';
 import { adminGetCourseContent, adminListSections, adminCreateSection, adminUpdateSection, adminDeleteSection, adminToggleSection } from '../controllers/adminCourseSections';
-import multer from 'multer';
+import multer, { MulterError } from 'multer';
+import type { Request, Response, NextFunction } from 'express';
 const lectureUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+// Return proper JSON for multer errors (e.g. LIMIT_FILE_SIZE) instead of crashing
+function handleMulterError(err: unknown, _req: Request, res: Response, next: NextFunction) {
+  if (err instanceof MulterError) {
+    return res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'File must be under 20 MB.' : err.message });
+  }
+  return next(err);
+}
 import {
   adminGetAppointments,
   adminGetOnlineAppointments,
@@ -112,7 +120,8 @@ adminRouter.get('/dashboard-consultations',          authenticate, authorize('ad
 adminRouter.get('/dashboard-appointment-stats',      authenticate, authorize('admin'), getDashboardAppointmentStats);
 adminRouter.get('/dashboard-recent-appointments',    authenticate, authorize('admin'), getDashboardRecentAppointments);
 adminRouter.get('/dashboard-recent-registrations',       authenticate, authorize('admin'), getDashboardRecentRegistrations);
-adminRouter.get('/dashboard-recent-gym-registrations',   authenticate, authorize('admin'), getDashboardRecentGymRegistrations);
+adminRouter.get('/dashboard-recent-gym-registrations',       authenticate, authorize('admin'), getDashboardRecentGymRegistrations);
+adminRouter.get('/dashboard-recent-course-enrollments',      authenticate, authorize('admin'), getDashboardRecentCourseEnrollments);
 adminRouter.get('/dashboard-export',                 authenticate, authorize('admin'), getDashboardExport);
 adminRouter.get('/system-overview',                  authenticate, authorize('admin'), getSystemOverview);
 
@@ -248,8 +257,8 @@ adminRouter.patch ('/courses/:id/toggle',authenticate, authorize('admin'), admin
 
 // Course Lectures (legacy flat routes — kept for backward compat)
 adminRouter.get   ('/courses/:courseId/lectures',            authenticate, authorize('admin'), adminListLectures);
-adminRouter.post  ('/courses/:courseId/lectures',            authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminCreateLecture);
-adminRouter.patch ('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminUpdateLecture);
+adminRouter.post  ('/courses/:courseId/lectures',            authenticate, authorize('admin'), lectureUpload.single('ppt_file'), handleMulterError, adminCreateLecture);
+adminRouter.patch ('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), lectureUpload.single('ppt_file'), handleMulterError, adminUpdateLecture);
 adminRouter.delete('/courses/:courseId/lectures/:id',        authenticate, authorize('admin'), adminDeleteLecture);
 adminRouter.patch ('/courses/:courseId/lectures/:id/toggle', authenticate, authorize('admin'), adminToggleLecture);
 
@@ -262,8 +271,8 @@ adminRouter.delete('/courses/:courseId/sections/:sectionId',               authe
 adminRouter.patch ('/courses/:courseId/sections/:sectionId/toggle',        authenticate, authorize('admin'), adminToggleSection);
 
 // Course Lectures (section-based)
-adminRouter.post  ('/courses/:courseId/sections/:sectionId/lectures',             authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminCreateLectureInSection);
-adminRouter.patch ('/courses/:courseId/sections/:sectionId/lectures/:id',         authenticate, authorize('admin'), lectureUpload.single('ppt_file'), adminUpdateLectureInSection);
+adminRouter.post  ('/courses/:courseId/sections/:sectionId/lectures',             authenticate, authorize('admin'), lectureUpload.single('ppt_file'), handleMulterError, adminCreateLectureInSection);
+adminRouter.patch ('/courses/:courseId/sections/:sectionId/lectures/:id',         authenticate, authorize('admin'), lectureUpload.single('ppt_file'), handleMulterError, adminUpdateLectureInSection);
 adminRouter.delete('/courses/:courseId/sections/:sectionId/lectures/:id',         authenticate, authorize('admin'), adminDeleteLectureInSection);
 adminRouter.patch ('/courses/:courseId/sections/:sectionId/lectures/:id/toggle',  authenticate, authorize('admin'), adminToggleLectureInSection);
 
